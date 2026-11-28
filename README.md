@@ -67,6 +67,7 @@ The plugin adds an **"Add AcousticBody"** button to the Inspector when a `Collis
 |---|---|
 | `SpatialAudioPlayer3D` | The main audio player. Drop-in for `AudioStreamPlayer3D`. |
 | `SpatialReflectionNavigationAgent3D` | Carries a player's sound around walls, so it comes from the corner or doorway. |
+| `AudioPathArea3D` | Optional. Keeps the navigation agent's routing inside shapes you size in the editor. |
 | `AcousticBody` | Attach to collision geometry to define its acoustic surface properties. |
 | `AcousticMaterial` | Resource defining absorption, scattering, and transmission per frequency band. |
 
@@ -145,6 +146,7 @@ SpatialAudioPlayer3D.set_global_effects_disabled(true)
 - The sound gets quieter and darker the more it bends
 - Doors and moving walls change the route on their own
 - Route details in the `SpatialAudioPlayer3D` debug panel
+- Optional `AudioPathArea3D` child keeps the routing inside the rooms you size it to
 
 ---
 

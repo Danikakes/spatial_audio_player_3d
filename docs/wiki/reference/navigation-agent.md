@@ -19,6 +19,7 @@ reach you through. See [Sound around corners](../guides/sound-around-corners.md)
 | `routing_enabled` | on | Turns routing on. Off, the player sits on the agent and only uses occlusion |
 | `audio_player` | none | The player to move. Empty uses the first `SpatialAudioPlayer3D` child |
 | `fill_range` | `100` % | How much of the player's audible range (inner radius plus falloff distance) the cells fill. The fill never goes past where the sound can be heard |
+| `path_area` | none | Optional [AudioPathArea3D](audio-path-area-3d.md) whose shapes keep the fill inside the rooms that matter. Empty uses the first `AudioPathArea3D` child. No area fills the whole range |
 | `fill_distance` | read only | How far the fill reaches in metres, worked out from `fill_range` |
 | `cell_size` | `0.5` m | Size of each cell. Smaller cells fit through narrower gaps but take longer to fill |
 | `collision_mask` | `1` | Physics layers that block sound |
@@ -76,6 +77,10 @@ reach you through. See [Sound around corners](../guides/sound-around-corners.md)
 Select the agent or its player to see how far the cells will fill: a green ring at the fill range, and an orange
 ring at the player's audible range when the fill stops short of it.
 
+## Path area
+
+The fill spreads out from the source in all directions until it reaches the fill range. To keep it to the rooms
+that matter, add an [AudioPathArea3D](audio-path-area-3d.md) as a child of the agent and size its shapes.
 ## Warnings
 
 The scene tree warns when no `SpatialAudioPlayer3D` is set or found as a child.

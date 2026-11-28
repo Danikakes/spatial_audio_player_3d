@@ -92,6 +92,7 @@ nav:
       - AcousticBody: reference/acoustic-body.md
       - AcousticMaterial: reference/acoustic-material.md
       - SpatialReflectionNavigationAgent3D: reference/navigation-agent.md
+      - AudioPathArea3D: reference/audio-path-area-3d.md
       - Signals: reference/signals.md
       - Troubleshooting: reference/troubleshooting.md
       - Licence and trademarks: reference/license.md

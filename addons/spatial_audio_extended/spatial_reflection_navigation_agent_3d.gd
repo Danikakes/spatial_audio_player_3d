@@ -76,6 +76,14 @@ const _P_NONE := -2
 		fill_range = clampf(value, 5.0, 100.0)
 		_dirty = true
 
+## Optional. An [AudioPathArea3D] whose shapes keep the fill inside the rooms
+## that matter. Leave empty to use the first [AudioPathArea3D] child. With no
+## area, the fill reaches the whole range.
+## [br][br]
+## For a moving source, put the area in the level and assign it here, so it
+## stays still while the source moves.
+@export var path_area: AudioPathArea3D
+
 ## How far the fill reaches in metres, worked out from [member fill_range].
 ## Read only.
 @export_custom(PROPERTY_HINT_NONE, "suffix:m", PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY) var fill_distance: float:
@@ -151,6 +159,10 @@ var _ray := PhysicsRayQueryParameters3D.new()
 var _box_query := PhysicsShapeQueryParameters3D.new()
 var _box := BoxShape3D.new()
 var _listener_body: Node = null
+## The path area's shapes as [Shape3D, world to shape transform] pairs, and
+## the key they were read with.
+var _area_shapes: Array = []
+var _area_key: Array = []
 
 # Cells, kept between fills. A cell's index never changes until rebuild().
 var _g_index := {}
@@ -360,6 +372,7 @@ func _physics_process(delta: float) -> void:
 	if player == null or not routing_enabled or not is_inside_tree():
 		return
 	_space = get_world_3d().direct_space_state
+	_refresh_area()
 	var listener: Node3D = player.call("_get_listener")
 	_update_exclusions(listener)
 
@@ -444,6 +457,57 @@ func _audible_range() -> float:
 ## How far the fill reaches: the share of the audible range set by fill_range.
 func _route_range() -> float:
 	return _audible_range() * fill_range / 100.0
+
+
+func _resolve_area() -> AudioPathArea3D:
+	if path_area != null and is_instance_valid(path_area) and path_area.is_inside_tree():
+		return path_area
+	for c in get_children():
+		if c is AudioPathArea3D:
+			return c
+	return null
+
+
+## Reads the path area's shapes. Throws the cells away when a shape is added,
+## resized or moved more than half a cell, since they were checked against the
+## old shapes.
+func _refresh_area() -> void:
+	var area := _resolve_area()
+	var shapes: Array = []
+	var key: Array = []
+	if area != null:
+		var read: Array = area._get_shapes()
+		shapes = read[0]
+		key = read[1]
+	if not _area_same(key):
+		_clear_cells()
+		_area_key = key
+	_area_shapes = shapes
+
+
+func _area_same(key: Array) -> bool:
+	if key.size() != _area_key.size():
+		return false
+	for i in key.size():
+		var a: Array = key[i]
+		var b: Array = _area_key[i]
+		if a[0] != b[0] or a[1] != b[1]:
+			return false
+		var xa: Transform3D = a[2]
+		var xb: Transform3D = b[2]
+		if xa.origin.distance_to(xb.origin) > cell_size * 0.5 or not xa.basis.is_equal_approx(xb.basis):
+			return false
+	return true
+
+
+## True when a point is inside the path area, or there's no area.
+func _in_area(p: Vector3) -> bool:
+	if _area_shapes.is_empty():
+		return true
+	for pair in _area_shapes:
+		if AudioPathArea3D._inside_shape(pair[0], pair[1] * p):
+			return true
+	return false
 #endregion
 
 
@@ -543,6 +607,8 @@ func _recheck(i: int) -> bool:
 
 
 func _query_open(c: Vector3i) -> bool:
+	if not _in_area(_cell_center(c)):
+		return false
 	_box_query.transform = Transform3D(Basis(), _cell_center(c))
 	_box_query.collision_mask = collision_mask
 	var hits := _space.intersect_shape(_box_query, 1)

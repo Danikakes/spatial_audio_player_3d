@@ -54,9 +54,10 @@ Call `rebuild()` after loading or moving large parts of the level.
 
 - `fill_range` sets how far the fill reaches, as a share of the player's audible range. It never fills past where the sound can be heard, so a quieter sound costs less
 - Select the agent in the editor to see the fill range as a green ring
+- Add an [AudioPathArea3D](../reference/audio-path-area-3d.md) to keep the fill inside a building, so it doesn't spread across open ground
 - `frame_budget_ms` caps the time each frame spends filling. The default 2 ms is fine for a few agents
 - Larger `cell_size` values fill faster but can miss narrow gaps
-- In very large open areas the fill stops at 150,000 cells. Lower `fill_range` there
+- In very large open areas the fill stops at 150,000 cells. Lower `fill_range` or add an `AudioPathArea3D` there
 
 A routed frame takes well under 0.1 ms. A full fill of a small building takes around 150 ms, spread over frames.
 

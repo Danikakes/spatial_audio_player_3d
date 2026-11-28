@@ -21,6 +21,7 @@
 - Sound around corners fades by the route length, and gets quieter and darker the more it bends
 - Doors and moving walls change the route on their own
 - `fill_range` keeps the fill inside the range the sound can be heard. Select the agent in the editor to see it as a ring
+- New `AudioPathArea3D`, an optional area that keeps the navigation agent's fill inside box, sphere, cylinder or capsule shapes you size in the editor
 - Distance falloff, panning and air absorption update every frame
 - `set_external_distance()`, `get_listener_distance()`, `set_external_lowpass()` and `request_full_update()`
 - Debug panel restyled, with a short view and a details view on F3 (`debug_toggle_details_key`) and `debug_accent_color`

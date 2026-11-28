@@ -5,6 +5,7 @@
   "name": "spatial-audio-extended",
   "main": "worker.js",
   "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "spatial-audio-extended.danikakes.dev", "custom_domain": true }],
   "assets": {
     "directory": "./build/site",
     "binding": "ASSETS",
