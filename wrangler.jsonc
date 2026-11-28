@@ -1,0 +1,20 @@
+// Cloudflare deploy of the docs: `mkdocs build` writes the static site to build/site, which this serves as-is.
+// The browser demo is served at /demo/game/ from the R2 bucket by worker.js, and shown on the Demo page at /demo/.
+// "name" must match the Worker's name in the Cloudflare dashboard.
+{
+  "name": "spatial-audio-extended",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./build/site",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/demo", "/demo/*"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "DEMO",
+      "bucket_name": "spatialaudioextended-demo"
+    }
+  ]
+}

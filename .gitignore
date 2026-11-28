@@ -5,3 +5,9 @@
 *.uid
 *.tmp
 .vscode/*
+
+# Docs build output
+build/
+
+# Local Worker dev files
+.wrangler/

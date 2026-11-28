@@ -96,7 +96,12 @@ enum AttenuationFunction {
 	USER_DEFINED,  ## Use a custom attenuation curve provided by the user.
 }
 
-var _last_wall_absorptions: Array = []
+## Per-wall high-frequency transmission loss (dB) from the last occlusion update.
+var _last_wall_losses_db: Array[float] = []
+## Per-ray average absorption per band (x = low, y = mid, z = high). x < 0 = no material hit.
+var _ray_band_absorptions: Array[Vector3] = []
+## Last cutoff sent with occlusion_changed.
+var _last_emitted_occlusion_cutoff := -1.0
 #region EXPORTS
 
 ## How the room-sensing rays are arranged around the emitter.
@@ -153,7 +158,11 @@ var _last_wall_absorptions: Array = []
 
 ## The maximum distance raycasts will travel when sensing geometry.
 ## Keep this close to [param max_distance] to avoid audible mismatches.
-@export_range(.01, 4096, 0.01, "suffix:m") var max_raycast_distance : float = 50.0
+@export_range(.01, 4096, 0.01, "suffix:m") var max_raycast_distance : float = 50.0 :
+	set(value):
+		max_raycast_distance = value
+		if _setup_complete:
+			_rebuild_raycasts()
 
 
 @export_group("Room Size Reverb")
@@ -192,6 +201,13 @@ var _last_wall_absorptions: Array = []
 ## [code]1.0[/code] = full physical effect.
 @export_range(0.0, 2.0, 0.01) var absorption_damping_influence : float = 1.0
 
+## How strongly low-frequency absorption thins out the bass of the reverb.
+## Rooms whose surfaces soak up bass (thick carpet, panelling) get a lighter,
+## less boomy reverb tail.
+## [code]0.0[/code] = absorption has no effect on the reverb's bass.
+## [code]1.0[/code] = full physical effect.
+@export_range(0.0, 2.0, 0.01) var absorption_bass_influence : float = 1.0
+
 ## When enabled, rays pointing downward (below the floor angle threshold)
 ## are excluded from room-size and openness calculations. This prevents
 ## the floor — which is almost always present — from shrinking the
@@ -208,7 +224,11 @@ var _last_wall_absorptions: Array = []
 
 ## Physics layers the room-sensing raycasts collide with.
 ## Should match the layers your level geometry occupies.
-@export_flags_3d_physics var reverb_collision_mask := 1
+@export_flags_3d_physics var reverb_collision_mask := 1 :
+	set(value):
+		reverb_collision_mask = value
+		if _setup_complete:
+			_rebuild_raycasts()
 
 
 @export_group("Occlusion")
@@ -269,6 +289,8 @@ var _last_wall_absorptions: Array = []
 	set(value):
 		enable_volume_attenuation = value
 		notify_property_list_changed()
+		if _setup_complete and not Engine.is_editor_hint():
+			attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED if value else _original_attenuation_model
 
 ## The radius around the emitter inside which the sound plays at full volume
 ## (completely unattenuated).
@@ -387,6 +409,13 @@ var _last_wall_absorptions: Array = []
 ## seconds. Increase for static or slow-moving emitters to save CPU.
 @export_range(.01, 1, .01, "suffix:s") var update_frequency : float = 0.2
 
+## When enabled, the player stops scanning the room while it isn't playing,
+## which saves CPU in scenes with many idle sounds. It scans straight away
+## when playback starts, so the first frame is already correct.
+## [br][br]
+## Zone and distance signals are not emitted while it isn't scanning.
+@export var update_only_while_playing := false
+
 ## Name prefix for the dynamically created audio bus. Will be a child of the selected bus in the [AudioStreamPlayer3D] settings.
 @export var audio_bus_prefix := "SpatialBus"
 
@@ -409,13 +438,15 @@ var _last_wall_absorptions: Array = []
 ## [br][br][b]Note:[/b] Always shown in the editor when the node is selected.
 @export var debug_draw_playing_state := false
 
-## Displays key spatial-audio diagnostics as an on-screen overlay every
-## update cycle while within the radius of the source.
-## [br]Displays: listener distance, occlusion state, lowpass cutoff, reverb
-## room size / wetness, volume, and per-ray distances.
+## Shows an on-screen panel for this sound while you're in its range. The short
+## view lists distance, level, walls, lowpass, reverb and route. Press
+## [member debug_toggle_details_key] or the panel's More button for the
+## details and the ray list.
 @export var display_debug_info := false :
 	set(value):
 		display_debug_info = value
+		if not value:
+			_hide_debug_panel()
 		notify_property_list_changed()
 
 ## While the debug overlay is visible, press this key to toggle all
@@ -425,6 +456,17 @@ var _last_wall_absorptions: Array = []
 ## While the debug overlay is visible, press this key to toggle debug
 ## shape drawing (rays, spheres) on/off at runtime.
 @export var debug_toggle_shapes_key : Key = KEY_F2
+
+## While the debug panel is visible, press this key to show or hide its
+## details. The short view is shown by default.
+@export var debug_toggle_details_key : Key = KEY_F3
+
+## Colour of the debug panel's accent bar, level bar and the line to the sound.
+@export var debug_accent_color := Color(0.3, 0.8, 1.0) :
+	set(value):
+		debug_accent_color = value
+		if _debug_panel != null and is_instance_valid(_debug_panel):
+			_apply_debug_theme()
 #endregion
 
 #region INTERNAL STATE
@@ -466,6 +508,8 @@ const _TOTAL_ABSORPTION_LOWPASS_HZ := 20.0
 const _TOTAL_ABSORPTION_MUTE_DB := -120.0
 const _TOTAL_ABSORPTION_TRANSITION_THRESHOLD_DB := -100.0
 const _DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED := 2.5
+## A wall loss (in dB) that takes the sound all the way to occluded_lowpass_cutoff_minimum.
+const _FULL_MUFFLE_LOSS_DB := 50.0
 
 ## Classic omni ray definitions: direction + rotation_degrees.
 const _CLASSIC_RAYS := {
@@ -499,6 +543,13 @@ var _last_air_absorption_cutoff := -1.0
 
 var _bus_name : String
 var _bus_idx : int = -1
+## The bus this player's own bus sends to (what the user set in [member bus]).
+var _output_bus : StringName = &"Master"
+var _original_attenuation_model : int = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+## Whether the last physics frame ran spatial updates (see update_only_while_playing).
+var _was_updating := false
+## The bound callable connected to the pending delay timer, so it can be cancelled.
+var _pending_delay_callable : Callable
 var _reverb_effect : AudioEffectReverb
 var _lowpass_filter : AudioEffectLowPassFilter
 
@@ -507,6 +558,7 @@ var _target_lowpass_cutoff : float = 20000.0
 var _target_reverb_room_size : float = 0.0
 var _target_reverb_wetness : float = 0.0
 var _target_reverb_damping : float = 0.0
+var _target_reverb_hipass : float = 0.0
 var _target_volume_db : float = 0.0
 
 ## Ratio of omni rays that escaped to infinity (0 = enclosed, 1 = fully open).
@@ -539,6 +591,13 @@ var _debug_instance : MeshInstance3D = null
 var _base_volume_db : float = 0.0
 ## External volume offset (dB) injected by routing/reflection systems.
 var _external_volume_db_offset : float = 0.0
+## Volume the walls took off at the last full update, kept for the
+## every-frame distance updates in between.
+var _occlusion_volume_db : float = 0.0
+## Routed distance set by a routing system. Below 0 when not set.
+var _external_distance : float = -1.0
+## Extra lowpass set by a routing system. 20000 when not set.
+var _external_lowpass_hz : float = 20000.0
 ## External occlusion hold-until time (msec). While active, occlusion is forced open.
 var _external_occlusion_hold_until_msec : int = 0
 ## Hard-mute the emitter while a total-absorption wall blocks the direct path.
@@ -546,32 +605,39 @@ var _hard_muted_by_total_absorption : bool = false
 var _active_total_absorption_transition_speed : float = _DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED
 
 var _debug_panel : PanelContainer = null
-var _debug_minimized := false
-var _debug_minimize_btn : Button = null
-var _debug_header_label : RichTextLabel = null
-var _debug_content_vbox : VBoxContainer = null
-var _debug_overlay_label : RichTextLabel = null
+var _debug_accent_bar : ColorRect = null
+var _debug_title : Label = null
+var _debug_details_btn : Button = null
+var _debug_status : Label = null
+var _debug_summary_grid : VBoxContainer = null
+var _debug_level_bar : ProgressBar = null
+var _debug_details_box : VBoxContainer = null
+var _debug_sound_grid : VBoxContainer = null
+var _debug_walls_grid : VBoxContainer = null
+var _debug_room_grid : VBoxContainer = null
+var _debug_route_head : Label = null
+var _debug_route_grid : VBoxContainer = null
 var _debug_rays_label : RichTextLabel = null
 var _debug_rays_scroll : ScrollContainer = null
 var _debug_rays_toggle : Button = null
 var _debug_rays_expanded := false
-var _debug_navigation_label : RichTextLabel = null
-var _debug_navigation_scroll : ScrollContainer = null
-var _debug_navigation_toggle : Button = null
-var _debug_navigation_expanded := false
+var _debug_hint : Label = null
 var _debug_connector_line : Line2D = null
-var _debug_occl_abs_weight: float = 0.0
-## Per-ray expansion state for reflection dropdowns in debug overlay.
-var _debug_ray_reflections_expanded = {}  # int index -> bool
+## Ray index -> whether its bounces are listed in the debug panel.
+var _debug_ray_reflections_expanded := {}
+## Whether the debug panels show their details. Shared by every player.
+static var _debug_details_shown := false
+var _debug_refresh_left := 0.0
+const _DBG_REFRESH := 0.1
 var _external_navigation_debug_active: bool = false
 var _external_navigation_debug: Dictionary = {}
 
 static var global_effects_disabled : bool = false
 
-## Shared debug overlay container (created lazily, used by all instances).
+## Shared debug overlay (debug/debug_overlay.tscn), added once and used by every player.
 static var _debug_shared_layer : CanvasLayer = null
-static var _debug_shared_scroll : ScrollContainer = null
 static var _debug_shared_vbox : VBoxContainer = null
+static var _debug_shared_lines : Node2D = null
 
 ## Explicitly using EditorInterface throws errors in exported builds. Use it implicitly.
 static var _editor_interface
@@ -606,6 +672,59 @@ func _apply_external_volume_offset(volume_db_value: float) -> float:
 	return maxf(volume_db_value + _external_volume_db_offset, minimum_volume_db)
 
 
+## Overrides the distance used for volume, air absorption, panning and range
+## checks. A routing system calls this with the length of the route the sound
+## travels, so a sound around a corner fades by its real travel distance.
+func set_external_distance(distance: float) -> void:
+	_external_distance = maxf(distance, 0.0)
+
+
+## Goes back to measuring the straight-line distance to the listener.
+func clear_external_distance() -> void:
+	_external_distance = -1.0
+
+
+func has_external_distance() -> bool:
+	return _external_distance >= 0.0
+
+
+## Distance this player uses for its effects: the routed distance when one is
+## set, otherwise the straight line to the listener. -1 when there's no listener.
+func get_listener_distance() -> float:
+	var listener := _get_listener()
+	if listener == null:
+		return -1.0
+	return _listener_distance(listener)
+
+
+func _listener_distance(listener: Node3D) -> float:
+	if _external_distance >= 0.0:
+		return _external_distance
+	return listener.global_position.distance_to(global_position)
+
+
+## Adds a lowpass on top of the player's own filters, for example the
+## darkening a routing system applies when sound bends around corners. Pass a
+## value of 0 or below, or 20000 and above, to remove it.
+func set_external_lowpass(cutoff_hz: float) -> void:
+	_external_lowpass_hz = cutoff_hz if cutoff_hz > 0.0 and cutoff_hz < 20000.0 else 20000.0
+
+
+func _combined_cutoff() -> float:
+	var c := minf(_target_lowpass_cutoff, _target_air_absorption_cutoff)
+	if not global_effects_disabled:
+		c = minf(c, _external_lowpass_hz)
+	return c
+
+
+## Runs the full update (occlusion, reverb and distance) on the next physics
+## frame instead of waiting for [member update_frequency]. Call it when
+## something changes suddenly, such as a door shutting or a routing system
+## moving the player to a new spot.
+func request_full_update() -> void:
+	_last_update_time = update_frequency + 1.0
+
+
 func set_external_occlusion_hold(seconds: float) -> void:
 	## Temporarily forces occlusion open. Intended for proxy-transition smoothing.
 	var duration_ms := int(maxf(seconds, 0.0) * 1000.0)
@@ -627,13 +746,11 @@ func set_external_navigation_debug_data(active: bool, info: Dictionary = {}) -> 
 	## Injects navigation/proxy diagnostics from an external routing agent.
 	_external_navigation_debug_active = active
 	_external_navigation_debug = info.duplicate(true) if active else {}
-	_refresh_navigation_debug_visibility()
 
 
 func clear_external_navigation_debug_data() -> void:
 	_external_navigation_debug_active = false
 	_external_navigation_debug.clear()
-	_refresh_navigation_debug_visibility()
 #endregion
 
 #region SOUND SPEED DELAY
@@ -653,45 +770,61 @@ func play_with_delay(from_position: float = 0.0) -> void:
 		emit_signal("spatial_audio_playback_started")
 		return
 
+	# A new call always replaces a delayed play that hasn't started yet.
+	_cancel_pending_delay()
+
 	var listener := _get_listener()
-	if listener == null:
-		_play_initiated_time = Time.get_ticks_msec()
-		_play_initiated_duration = int(stream_len * 1000.0)
-		super.play(from_position)
-		return
-
-	var distance := global_position.distance_to(listener.global_position)
-	var delay := distance / speed_of_sound
-
-	# Skip negligible delays (<10 ms).
-	if delay < 0.01:
-		_play_initiated_time = Time.get_ticks_msec()
-		_play_initiated_duration = int(stream_len * 1000.0)
-		super.play(from_position)
-		return
+	var delay := 0.0
+	if listener != null:
+		delay = _listener_distance(listener) / speed_of_sound
 
 	# Mark initiated now — duration is the stream length from the call.
 	_play_initiated_time = Time.get_ticks_msec()
 	_play_initiated_duration = int(stream_len * 1000.0)
 
-	# Cancel any previously pending delayed play.
-	if _pending_delay_timer != null and _pending_delay_timer.time_left > 0.0:
-		if _pending_delay_timer.timeout.is_connected(_deferred_play):
-			_pending_delay_timer.timeout.disconnect(_deferred_play)
+	# Skip negligible delays (<10 ms) and play straight away.
+	if delay < 0.01:
+		super.play(from_position)
+		emit_signal("spatial_audio_playback_started")
+		return
 
 	_pending_delay_timer = get_tree().create_timer(delay)
-	_pending_delay_timer.timeout.connect(_deferred_play.bind(from_position))
+	_pending_delay_callable = _deferred_play.bind(from_position)
+	_pending_delay_timer.timeout.connect(_pending_delay_callable)
+
+
+## Returns true while a [method play_with_delay] call is waiting for its sound
+## to arrive.
+func is_delay_pending() -> bool:
+	return _pending_delay_timer != null and _pending_delay_timer.time_left > 0.0
+
+
+## Returns the name of the audio bus this player created for its effects.
+## Empty in the editor and before the node is ready.
+func get_spatial_bus_name() -> String:
+	return _bus_name if _bus_idx >= 0 else ""
+
+
+func _cancel_pending_delay() -> void:
+	if _pending_delay_timer != null and _pending_delay_callable.is_valid():
+		if _pending_delay_timer.timeout.is_connected(_pending_delay_callable):
+			_pending_delay_timer.timeout.disconnect(_pending_delay_callable)
+	_pending_delay_timer = null
+	_pending_delay_callable = Callable()
 
 
 func _deferred_play(from_position: float) -> void:
 	_pending_delay_timer = null
+	_pending_delay_callable = Callable()
 	if is_inside_tree():
 		super.play(from_position)
 		emit_signal("spatial_audio_playback_started")
 
 
 func stop() -> void:
-	# Override to emit a stopped signal
+	# Override to emit a stopped signal, and cancel a delayed play so a sound
+	# stopped during its delay doesn't start afterwards.
+	_cancel_pending_delay()
 	super.stop()
 	emit_signal("spatial_audio_playback_stopped")
 #endregion
@@ -704,11 +837,11 @@ func _validate_property(property: Dictionary) -> void:
 		property.usage &= ~PROPERTY_USAGE_EDITOR
 
 	# Hide Room Size Reverb children when disabled
-	if not room_size_reverb and property.name in ["max_reverb_wetness", "surface_absorption", "absorption_wetness_influence", "absorption_damping_influence", "ignore_floor", "floor_angle_threshold", "reverb_collision_mask"]:
+	if not room_size_reverb and property.name in ["max_reverb_wetness", "surface_absorption", "absorption_wetness_influence", "absorption_damping_influence", "absorption_bass_influence", "ignore_floor", "floor_angle_threshold", "reverb_collision_mask"]:
 		property.usage &= ~PROPERTY_USAGE_EDITOR
 
 	# Hide surface absorption children when disabled
-	if not surface_absorption and property.name in ["absorption_wetness_influence", "absorption_damping_influence"]:
+	if not surface_absorption and property.name in ["absorption_wetness_influence", "absorption_damping_influence", "absorption_bass_influence"]:
 		property.usage &= ~PROPERTY_USAGE_EDITOR
 
 	# Hide floor angle threshold when ignore_floor is off
@@ -768,21 +901,17 @@ func _ready() -> void:
 			_autoplay_fade_active = true
 
 		# Disable Godot's built-in distance attenuation when we handle it.
+		_original_attenuation_model = attenuation_model
 		if enable_volume_attenuation:
 			attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
 
 		# Create a dedicated audio bus with reverb + lowpass.
-		_bus_name = audio_bus_prefix + "#" + str(randi())
-		AudioServer.add_bus()
-		_bus_idx = AudioServer.get_bus_count() - 1
-		AudioServer.set_bus_name(_bus_idx, _bus_name)
-		AudioServer.set_bus_send(_bus_idx, bus)
-		self.bus = _bus_name
+		_output_bus = bus
+		_create_bus()
 
-		AudioServer.add_bus_effect(_bus_idx, AudioEffectReverb.new(), 0)
-		_reverb_effect = AudioServer.get_bus_effect(_bus_idx, 0)
-		AudioServer.add_bus_effect(_bus_idx, AudioEffectLowPassFilter.new(), 1)
-		_lowpass_filter = AudioServer.get_bus_effect(_bus_idx, 1)
+		# Spread the first scan over one update period so many players
+		# loaded together don't all cast their rays in the same frame.
+		_last_update_time = randf() * update_frequency
 
 	# Build raycasts based on the chosen distribution.
 	_rebuild_raycasts()
@@ -825,6 +954,7 @@ func _rebuild_raycasts() -> void:
 	_ray_total_absorption.clear()
 	_ray_total_absorption_transition_speeds.clear()
 	_ray_material_names.clear()
+	_ray_band_absorptions.clear()
 	_target_raycast = null
 
 	if ray_distribution == RayDistribution.CLASSIC:
@@ -850,6 +980,7 @@ func _rebuild_raycasts() -> void:
 			_ray_total_absorption.append(false)
 			_ray_total_absorption_transition_speeds.append(_DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED)
 			_ray_material_names.append("")
+			_ray_band_absorptions.append(Vector3(-1, -1, -1))
 			add_child(r, false, Node.INTERNAL_MODE_FRONT)
 	elif ray_distribution == RayDistribution.FIBONACCI_SPHERE:
 		var fib_dirs := _generate_fibonacci_sphere(fibonacci_ray_count)
@@ -870,6 +1001,7 @@ func _rebuild_raycasts() -> void:
 			_ray_total_absorption.append(false)
 			_ray_total_absorption_transition_speeds.append(_DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED)
 			_ray_material_names.append("")
+			_ray_band_absorptions.append(Vector3(-1, -1, -1))
 			add_child(r, false, Node.INTERNAL_MODE_FRONT)
 	elif ray_distribution == RayDistribution.SHAPE_SCATTER:
 		var center_world := global_transform.origin
@@ -905,6 +1037,7 @@ func _rebuild_raycasts() -> void:
 			_ray_total_absorption.append(false)
 			_ray_total_absorption_transition_speeds.append(_DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED)
 			_ray_material_names.append("")
+			_ray_band_absorptions.append(Vector3(-1, -1, -1))
 			add_child(r, false, Node.INTERNAL_MODE_FRONT)
 			# Place the ray at the computed world origin and set its target.
 			r.global_transform = Transform3D(Basis(), origin_world)
@@ -930,6 +1063,7 @@ func _rebuild_raycasts() -> void:
 	_ray_total_absorption.append(false)
 	_ray_total_absorption_transition_speeds.append(_DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED)
 	_ray_material_names.append("")
+	_ray_band_absorptions.append(Vector3(-1, -1, -1))
 	add_child(target_r, false, Node.INTERNAL_MODE_FRONT)
 
 
@@ -944,9 +1078,60 @@ func _unhandled_input(event: InputEvent) -> void:
 			effects_enabled = not effects_enabled
 			get_viewport().set_input_as_handled()
 		elif (event as InputEventKey).keycode == debug_toggle_shapes_key:
-			debug_draw_rays = not debug_draw_rays
-			debug_draw_radius = not debug_draw_radius
+			# One switch for both, so they never end up out of step.
+			var on := not (debug_draw_rays or debug_draw_radius)
+			debug_draw_rays = on
+			debug_draw_radius = on
 			get_viewport().set_input_as_handled()
+		elif (event as InputEventKey).keycode == debug_toggle_details_key:
+			_toggle_debug_details()
+			get_viewport().set_input_as_handled()
+
+
+## Creates this player's bus (reverb + lowpass) and routes playback through it.
+## Reuses the existing effect instances so their state survives re-entering
+## the tree.
+func _create_bus() -> void:
+	_bus_name = audio_bus_prefix + "#" + str(get_instance_id())
+	AudioServer.add_bus()
+	_bus_idx = AudioServer.get_bus_count() - 1
+	AudioServer.set_bus_name(_bus_idx, _bus_name)
+	AudioServer.set_bus_send(_bus_idx, _output_bus)
+	if _reverb_effect == null:
+		_reverb_effect = AudioEffectReverb.new()
+	if _lowpass_filter == null:
+		_lowpass_filter = AudioEffectLowPassFilter.new()
+	AudioServer.add_bus_effect(_bus_idx, _reverb_effect, 0)
+	AudioServer.add_bus_effect(_bus_idx, _lowpass_filter, 1)
+	bus = _bus_name
+
+
+func _remove_bus() -> void:
+	var idx := AudioServer.get_bus_index(_bus_name)
+	if idx >= 0:
+		AudioServer.remove_bus(idx)
+	_bus_idx = -1
+	if bus == StringName(_bus_name):
+		bus = _output_bus
+
+
+## If [member bus] was changed after the player started, treat the new value
+## as the output and keep playback routed through this player's own bus.
+func _sync_output_bus() -> void:
+	if _bus_idx < 0 or bus == StringName(_bus_name):
+		return
+	_output_bus = bus
+	var idx := AudioServer.get_bus_index(_bus_name)
+	if idx >= 0:
+		AudioServer.set_bus_send(idx, _output_bus)
+	bus = _bus_name
+
+
+func _enter_tree() -> void:
+	# _ready() only runs once, so rebuild the bus when the node comes back
+	# into the tree (reparenting, pooling).
+	if _setup_complete and not Engine.is_editor_hint() and _bus_idx < 0:
+		_create_bus()
 
 
 func _exit_tree() -> void:
@@ -961,10 +1146,8 @@ func _exit_tree() -> void:
 			_debug_connector_line.get_parent().remove_child(_debug_connector_line)
 		_debug_connector_line.queue_free()
 	_debug_connector_line = null
-	if not Engine.is_editor_hint():
-		var idx := AudioServer.get_bus_index(_bus_name)
-		if idx >= 0:
-			AudioServer.remove_bus(idx)
+	if not Engine.is_editor_hint() and _bus_idx >= 0:
+		_remove_bus()
 #endregion
 
 #region PHYSICS PROCESS
@@ -974,10 +1157,25 @@ func _physics_process(delta: float) -> void:
 	if not _setup_complete:
 		return
 
+	if not Engine.is_editor_hint():
+		_sync_output_bus()
+
+	# Optionally skip scanning while the player is idle.
+	var updating := (
+		not update_only_while_playing
+		or Engine.is_editor_hint()
+		or playing
+		or is_delay_pending()
+	)
+	var just_started := updating and not _was_updating and _initial_scan_done
+	_was_updating = updating
+	if just_started:
+		_last_update_time = update_frequency + 1.0  # scan this frame
+
 	_last_update_time += delta
 
 	# Full spatial audio update at the configured frequency.
-	if _last_update_time > update_frequency:
+	if updating and _last_update_time > update_frequency:
 		# Update all omni raycasts in one batch.
 		if room_size_reverb:
 			for i in range(_distances.size() - 1):  # skip Target (last)
@@ -995,8 +1193,23 @@ func _physics_process(delta: float) -> void:
 			# volume so it can lerp up with its dedicated speed. Other params
 			# still snap to avoid audible artifacting.
 			_snap_parameters(not _autoplay_fade_active)
+		elif just_started and not Engine.is_editor_hint():
+			# Coming back from idle: start from the fresh values, not stale ones.
+			_snap_parameters(false)
 
 		_last_update_time = 0.0
+	elif updating and _initial_scan_done and not Engine.is_editor_hint():
+		# Distance effects cost no rays, so they follow the listener every
+		# frame. Only occlusion and reverb wait for the next full update.
+		var listener := _get_listener()
+		if listener != null:
+			_update_volume_attenuation(listener)
+			if _hard_muted_by_total_absorption:
+				_target_volume_db = _TOTAL_ABSORPTION_MUTE_DB
+			elif _occlusion_volume_db > 0.0:
+				_target_volume_db = maxf(_target_volume_db - _occlusion_volume_db, minimum_volume_db)
+			_update_panning_strength(listener)
+			_update_air_absorption(listener)
 
 	# Smooth parameter lerping (runtime only — no effects in editor).
 	if not Engine.is_editor_hint():
@@ -1009,6 +1222,9 @@ func _physics_process(delta: float) -> void:
 	elif _debug_immediate != null:
 		_debug_immediate.clear_surfaces()
 
+	# The panel follows display_debug_info every frame, playing or not, so it
+	# never sticks on screen after a sound stops.
+	_update_debug_panel(delta)
 	# Update the connector line every frame for smooth tracking.
 	_update_debug_connector_line()
 #endregion
@@ -1096,7 +1312,7 @@ func _lerp_parameters(delta: float) -> void:
 	# Interpolate lowpass cutoff on a log scale for perceptual smoothness.
 	# Combine occlusion lowpass and air absorption by taking the darker filter.
 	if _lowpass_filter != null:
-		var combined_cutoff := minf(_target_lowpass_cutoff, _target_air_absorption_cutoff)
+		var combined_cutoff := _combined_cutoff()
 		var cur_cut := maxf(1.0, float(_lowpass_filter.cutoff_hz))
 		var tgt_cut := maxf(1.0, combined_cutoff)
 		var t_filter := t_total_absorption if total_absorption_transitioning else t
@@ -1108,6 +1324,7 @@ func _lerp_parameters(delta: float) -> void:
 		_reverb_effect.wet = lerp(_reverb_effect.wet, target_wet, t_reverb)
 		_reverb_effect.room_size = lerp(_reverb_effect.room_size, _target_reverb_room_size, t)
 		_reverb_effect.damping = lerp(_reverb_effect.damping, _target_reverb_damping, t)
+		_reverb_effect.hipass = lerp(_reverb_effect.hipass, _target_reverb_hipass, t)
 
 	# If autoplay fade was active and we've effectively reached the target
 	# volume, disable the special fade so normal lerps take over.
@@ -1126,13 +1343,14 @@ func _snap_parameters(snap_volume: bool = true) -> void:
 	panning_strength = _target_panning_strength
 
 	if _lowpass_filter != null:
-		var combined_cutoff := minf(_target_lowpass_cutoff, _target_air_absorption_cutoff)
+		var combined_cutoff := _combined_cutoff()
 		_lowpass_filter.cutoff_hz = maxf(1.0, combined_cutoff)
 
 	if _reverb_effect != null:
 		_reverb_effect.wet = 0.0 if _hard_muted_by_total_absorption else _target_reverb_wetness * max_reverb_wetness
 		_reverb_effect.room_size = _target_reverb_room_size
 		_reverb_effect.damping = _target_reverb_damping
+		_reverb_effect.hipass = _target_reverb_hipass
 #endregion
 
 #region SPATIAL AUDIO UPDATE
@@ -1143,24 +1361,6 @@ func _on_spatial_audio_update(listener: Node3D) -> void:
 	_update_air_absorption(listener)
 	_update_reverb()
 	_update_lowpass(listener)
-
-	if display_debug_info:
-		var dist := listener.global_position.distance_to(global_position)
-		var outer := inner_radius + falloff_distance
-		var in_range := not enable_volume_attenuation or dist <= outer
-
-		if in_range:
-			_print_debug(listener)
-		else:
-			if _debug_panel != null:
-				_debug_panel.visible = false
-			if _debug_connector_line != null:
-				_debug_connector_line.visible = false
-	else:
-		if _debug_panel != null:
-			_debug_panel.visible = false
-		if _debug_connector_line != null:
-			_debug_connector_line.visible = false
 #endregion
 
 #region VOLUME ATTENUATION (inner / outer radius)
@@ -1170,7 +1370,7 @@ func _update_volume_attenuation(listener: Node3D) -> void:
 		_target_volume_db = _apply_external_volume_offset(_base_volume_db)
 		return
 
-	var dist := listener.global_position.distance_to(global_position)
+	var dist := _listener_distance(listener)
 
 	# Emit distance change when it moves enough (0.5 m threshold)
 	if _last_listener_distance < 0.0 or abs(dist - _last_listener_distance) >= 0.5:
@@ -1228,7 +1428,7 @@ func _update_panning_strength(listener: Node3D) -> void:
 		_target_panning_strength = _base_panning_strength
 		return
 
-	var dist := listener.global_position.distance_to(global_position)
+	var dist := _listener_distance(listener)
 	if dist >= inner_radius or inner_radius <= 0.0:
 		_target_panning_strength = _base_panning_strength
 		return
@@ -1246,7 +1446,7 @@ func _update_air_absorption(listener: Node3D) -> void:
 		_target_air_absorption_cutoff = 20000.0
 		return
 
-	var dist := listener.global_position.distance_to(global_position)
+	var dist := _listener_distance(listener)
 
 	if dist <= air_absorption_min_distance:
 		_target_air_absorption_cutoff = float(air_absorption_cutoff_freq_min)
@@ -1302,6 +1502,23 @@ func _apply_attenuation_function(alpha: float) -> float:
 #region REVERB (room-size estimation via omni raycasts)
 
 
+## Absorption per band (x = low, y = mid, z = high). Soundproof materials absorb everything.
+static func _material_bands(mat: AcousticMaterial) -> Vector3:
+	if mat.total_absorption:
+		return Vector3.ONE
+	return Vector3(mat.absorption_low, mat.absorption_mid, mat.absorption_high)
+
+
+static func _rng_unit_vector(rng: RandomNumberGenerator) -> Vector3:
+	var v := Vector3(rng.randfn(), rng.randfn(), rng.randfn())
+	return v.normalized() if v.length_squared() > 0.000001 else Vector3.UP
+
+
+## Transmission share (0–1) as a loss in dB, capped at 60 dB.
+static func _transmission_loss_db(transmission: float) -> float:
+	return -20.0 * log(maxf(transmission, 0.001)) / log(10.0)
+
+
 func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 	ray.force_raycast_update()
 	_reflection_paths[idx] = []
@@ -1310,6 +1527,7 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 	_ray_total_absorption[idx] = false
 	_ray_total_absorption_transition_speeds[idx] = _DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED
 	_ray_material_names[idx] = ""
+	_ray_band_absorptions[idx] = Vector3(-1, -1, -1)
 
 	if ray.get_collider() == null:
 		_distances[idx] = max_raycast_distance
@@ -1322,18 +1540,21 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 
 	# Sample absorption from the first-hit surface (only if it has a material).
 	var first_absorption := -1.0  # -1 = no material found
+	var first_bands := Vector3(-1, -1, -1)
+	var first_scattering := 0.0
 	var first_mat_name := ""
 	var collider := ray.get_collider() as Node
+	emit_signal("reverb_ray_collided", first_hit, global_position, collider)
 	var ab := AcousticBody.find_for_collider(collider)
 	if ab != null and ab.acoustic_material != null:
 		var mat := ab.acoustic_material
+		first_scattering = mat.scattering
 		_ray_total_absorption[idx] = mat.total_absorption
 		if mat.total_absorption:
 			_ray_total_absorption_transition_speeds[idx] = mat.total_absorption_transition_speed
 		if surface_absorption:
-			first_absorption = (mat.absorption_low + mat.absorption_mid + mat.absorption_high) / 3.0
-			if mat.total_absorption:
-				first_absorption = 1.0
+			first_bands = _material_bands(mat)
+			first_absorption = (first_bands.x + first_bands.y + first_bands.z) / 3.0
 			if mat.resource_name != "":
 				first_mat_name = mat.resource_name
 			elif mat.resource_path != "":
@@ -1341,6 +1562,7 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 			else:
 				first_mat_name = "AcousticMaterial"
 	_ray_absorptions[idx] = first_absorption
+	_ray_band_absorptions[idx] = first_bands
 	_ray_material_names[idx] = first_mat_name
 
 	# Reflections only for Fibonacci mode with reflections > 0.
@@ -1362,14 +1584,24 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 
 	# Accumulate absorption across all bounces (only surfaces with materials).
 	var absorption_sum := maxf(first_absorption, 0.0)
+	var band_sum := first_bands if first_absorption >= 0.0 else Vector3.ZERO
 	var absorption_count := 1 if first_absorption >= 0.0 else 0
+	var current_scattering := first_scattering
+	var rng := RandomNumberGenerator.new()
 
-	for _bounce in fibonacci_ray_reflections:
+	for bounce in fibonacci_ray_reflections:
 		if remaining_dist <= 0.01:
 			break
 		# Reflect the incoming direction about the surface normal.
 		var reflect_dir := incoming_dir - 2.0 * incoming_dir.dot(current_normal) * current_normal
 		reflect_dir = reflect_dir.normalized()
+
+		# Rough surfaces (high scattering) spread the bounce out instead of
+		# mirroring it. Seeded per ray and bounce, so a still scene stays still.
+		if current_scattering > 0.0:
+			rng.seed = hash([idx, bounce])
+			var diffuse_dir := (current_normal + _rng_unit_vector(rng)).normalized()
+			reflect_dir = reflect_dir.lerp(diffuse_dir, clampf(current_scattering, 0.0, 1.0)).normalized()
 
 		# Offset slightly to avoid self-intersection.
 		params.from = current_pos + current_normal * 0.01
@@ -1397,8 +1629,10 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 
 		# Sample absorption from the bounced surface (skip if no material).
 		var bounce_ab := AcousticBody.find_for_collider(bounce_collider)
+		current_scattering = 0.0
 		if bounce_ab != null and bounce_ab.acoustic_material != null:
 			var bmat := bounce_ab.acoustic_material
+			current_scattering = bmat.scattering
 			if bmat.total_absorption:
 				_ray_total_absorption[idx] = true
 				_ray_total_absorption_transition_speeds[idx] = minf(
@@ -1406,10 +1640,9 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 					bmat.total_absorption_transition_speed
 				)
 			if surface_absorption:
-				var bounce_absorption := (bmat.absorption_low + bmat.absorption_mid + bmat.absorption_high) / 3.0
-				if bmat.total_absorption:
-					bounce_absorption = 1.0
-				absorption_sum += bounce_absorption
+				var bounce_bands := _material_bands(bmat)
+				absorption_sum += (bounce_bands.x + bounce_bands.y + bounce_bands.z) / 3.0
+				band_sum += bounce_bands
 				absorption_count += 1
 
 		incoming_dir = reflect_dir
@@ -1419,6 +1652,7 @@ func _update_omni_distance(ray: RayCast3D, idx: int) -> void:
 	# Store the average absorption across all hits in this ray's path.
 	if surface_absorption and absorption_count > 0:
 		_ray_absorptions[idx] = absorption_sum / float(absorption_count)
+		_ray_band_absorptions[idx] = band_sum / float(absorption_count)
 
 	_distances[idx] = total_dist
 	_reflection_paths[idx] = path
@@ -1429,17 +1663,11 @@ func _update_reverb() -> void:
 	if _reverb_effect == null:
 		return
 
-	if global_effects_disabled:
+	if global_effects_disabled or not room_size_reverb:
 		_target_reverb_wetness = 0.0
 		_target_reverb_room_size = 0.0
 		_target_reverb_damping = 0.0
-		_openness = 0.0
-		return
-
-	if not room_size_reverb:
-		_target_reverb_wetness = 0.0
-		_target_reverb_room_size = 0.0
-		_target_reverb_damping = 0.0
+		_target_reverb_hipass = 0.0
 		_openness = 0.0
 		return
 
@@ -1498,6 +1726,7 @@ func _update_reverb() -> void:
 	# In outdoor environments, what little reverb remains should decay quickly.
 	# Damping 0.0 = long tail (indoor), 1.0 = short tail (outdoor).
 	var damping := lerpf(0.0, 1.0, _openness)
+	var hipass := 0.0
 	var total_absorption_hit := false
 	var total_absorption_transition_speed := _DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED
 
@@ -1507,6 +1736,7 @@ func _update_reverb() -> void:
 	# (absorptive rooms decay faster).
 	if surface_absorption:
 		var abs_sum := 0.0
+		var band_sum := Vector3.ZERO
 		var abs_count := 0
 		var floor_cos_abs := cos(deg_to_rad(floor_angle_threshold))
 		for i in range(omni_count):
@@ -1521,14 +1751,18 @@ func _update_reverb() -> void:
 					)
 			if i < _ray_absorptions.size() and _ray_absorptions[i] >= 0.0:
 				abs_sum += _ray_absorptions[i]
+				band_sum += _ray_band_absorptions[i]
 				abs_count += 1
 		if abs_count > 0:
 			var avg_abs := abs_sum / float(abs_count)
+			var avg_bands := band_sum / float(abs_count)
 			# Wetness: reflective surfaces (low absorption) preserve reverb;
 			# absorptive surfaces reduce it.
 			wetness *= lerpf(1.0, 1.0 - avg_abs, absorption_wetness_influence)
-			# Damping: absorptive surfaces increase damping (shorter tail).
-			damping = clampf(damping + avg_abs * absorption_damping_influence, 0.0, 1.0)
+			# Damping is how fast the highs die away, so it follows the high band.
+			damping = clampf(damping + avg_bands.z * absorption_damping_influence, 0.0, 1.0)
+			# Bass-absorbing rooms get a thinner reverb low end.
+			hipass = clampf(avg_bands.x * absorption_bass_influence, 0.0, 1.0)
 	else:
 		var floor_cos_total := cos(deg_to_rad(floor_angle_threshold))
 		for i in range(omni_count):
@@ -1554,6 +1788,7 @@ func _update_reverb() -> void:
 	var prev_damp := _last_reverb_damping
 
 	_target_reverb_damping = damping
+	_target_reverb_hipass = hipass
 	_target_reverb_wetness = wetness
 	_target_reverb_room_size = room_size
 
@@ -1570,6 +1805,7 @@ func _update_reverb() -> void:
 
 func _update_lowpass(listener: Node3D) -> void:
 	_hard_muted_by_total_absorption = false
+	_occlusion_volume_db = 0.0
 
 	if _lowpass_filter == null or not audio_occlusion:
 		_target_lowpass_cutoff = float(open_lowpass_cutoff)
@@ -1580,8 +1816,9 @@ func _update_lowpass(listener: Node3D) -> void:
 		_target_lowpass_cutoff = float(open_lowpass_cutoff)
 		_last_wall_count = 0
 		_last_wall_materials.clear()
-		_last_wall_absorptions.clear()
+		_last_wall_losses_db.clear()
 		if prev_wall_count > 0:
+			_last_emitted_occlusion_cutoff = _target_lowpass_cutoff
 			emit_signal("occlusion_changed", 0, _target_lowpass_cutoff)
 			emit_signal("audio_unoccluded", listener)
 		return
@@ -1606,8 +1843,9 @@ func _update_lowpass(listener: Node3D) -> void:
 		listener.global_position.distance_to(global_position), 0.0, effective_max_dist
 	)
 
-	# Disable the ray when the listener is out of range.
-	if dist_to_player >= effective_max_dist:
+	# Disable the ray when the listener is out of range. A routed distance
+	# counts here, but the ray itself still runs in a straight line.
+	if _listener_distance(listener) >= effective_max_dist:
 		_target_raycast.enabled = false
 		_target_lowpass_cutoff = float(open_lowpass_cutoff)
 		return
@@ -1639,17 +1877,18 @@ func _update_lowpass(listener: Node3D) -> void:
 	var march_pos := global_position
 	var wall_count := 0
 	var prev_wall_count := _last_wall_count
-	var lp_cutoff := float(open_lowpass_cutoff)
 	var open_hz := float(open_lowpass_cutoff)
 	var occl_hz := float(occluded_lowpass_cutoff_minimum)
 	var wall_materials : Array[String] = []
+	var wall_losses : Array[float] = []
 	var total_absorption_blocked := false
 	var total_absorption_transition_speed := _DEFAULT_TOTAL_ABSORPTION_TRANSITION_SPEED
 
+	# How far toward the fully-muffled cutoff the walls push the sound (0–1+).
+	var muffle := 0.0
 	# Cumulative volume reduction from low-frequency blocking per wall.
 	var vol_reduction_db := 0.0
 
-	_last_wall_absorptions.clear()
 	for _hit_idx in max_occlusion_hits:
 		params.from = march_pos
 		params.to = listener.global_position
@@ -1658,7 +1897,6 @@ func _update_lowpass(listener: Node3D) -> void:
 			break  # clear line to listener
 
 		var hit_point : Vector3 = result["position"]
-		var hit_normal : Vector3 = result["normal"]
 		var dist_hit := global_position.distance_to(hit_point)
 
 		# Make sure the hit is between emitter and listener.
@@ -1670,18 +1908,19 @@ func _update_lowpass(listener: Node3D) -> void:
 		# Look for an AcousticBody on the collider to get material data.
 		# Uses find_for_collider to also resolve CSG internal StaticBody3D.
 		var collider : Node = result["collider"]
+		emit_signal("occlusion_ray_collided", hit_point, march_pos, collider, listener)
 		var acoustic_body := AcousticBody.find_for_collider(collider)
 		var mat_name := "(fallback)"
 
 		var t_high := fallback_transmission
+		var t_mid := fallback_transmission
 		var t_low := fallback_transmission
-		var absorption_weighted := -1.0
 
 		if acoustic_body != null and acoustic_body.acoustic_material != null:
 			var mat := acoustic_body.acoustic_material
 			t_high = mat.transmission_high
+			t_mid = mat.transmission_mid
 			t_low = mat.transmission_low
-			absorption_weighted = 0.7 * mat.absorption_high + 0.3 * mat.absorption_mid
 			if mat.total_absorption:
 				total_absorption_blocked = true
 				total_absorption_transition_speed = minf(
@@ -1689,8 +1928,8 @@ func _update_lowpass(listener: Node3D) -> void:
 					mat.total_absorption_transition_speed
 				)
 				t_high = 0.0
+				t_mid = 0.0
 				t_low = 0.0
-				absorption_weighted = 1.0
 			# Use the resource name, or the file name, or a fallback.
 			if mat.resource_name != "":
 				mat_name = mat.resource_name
@@ -1701,376 +1940,199 @@ func _update_lowpass(listener: Node3D) -> void:
 
 		wall_materials.append(mat_name)
 
-		# Store absorption for debug overlay
-		if absorption_weighted >= 0.0:
-			_last_wall_absorptions.append(clampf(absorption_weighted, 0.0, 1.0))
-		else:
-			_last_wall_absorptions.append(-1.0)
-
-		# Use weighted absorption to interpolate cutoff for this wall.
-		# 0 absorption = open_hz (no muffling), 1 absorption = occl_hz (max muffling)
-		if absorption_weighted >= 0.0:
-			var interp := clampf(absorption_weighted, 0.0, 1.0)
-			var wall_cutoff := open_hz - interp * (open_hz - occl_hz)
-			lp_cutoff *= wall_cutoff / open_hz
-		else:
-			# Fallback: use transmission_high as before
-			lp_cutoff *= clampf(t_high, 0.001, 1.0)
+		# Muffling comes from how little high and mid sound gets through,
+		# measured as a loss in dB so thin and thick walls stay distinct.
+		# A loss of _FULL_MUFFLE_LOSS_DB reaches the fully-muffled cutoff.
+		var loss_db := 0.7 * _transmission_loss_db(t_high) + 0.3 * _transmission_loss_db(t_mid)
+		wall_losses.append(loss_db)
+		muffle += loss_db / _FULL_MUFFLE_LOSS_DB
 
 		# Low-frequency blocking contributes a volume reduction.
-		# Convert transmission fraction to dB loss per wall, scaled by strength.
 		# Raw: -20*log10(0.03) ≈ 30 dB — far too aggressive unscaled.
-		var raw_db := -20.0 * log(maxf(t_low, 0.001)) / log(10.0)
-		vol_reduction_db += raw_db * occlusion_volume_strength
+		vol_reduction_db += _transmission_loss_db(t_low) * occlusion_volume_strength
 
 		# Advance past the wall.
 		march_pos = hit_point + ray_dir * 0.02
 
 	_last_wall_count = wall_count
-	_last_wall_absorptions.clear()
+	_last_wall_losses_db = wall_losses
 	_last_wall_materials = wall_materials
 
-	# Emit occlusion signals when wall count or cutoff changes
-	if wall_count != prev_wall_count:
+	if wall_count == 0:
+		_target_lowpass_cutoff = open_hz
+	elif total_absorption_blocked:
+		# Any soundproof wall in the path fully occludes direct sound.
+		_hard_muted_by_total_absorption = true
+		_active_total_absorption_transition_speed = total_absorption_transition_speed
+		_target_lowpass_cutoff = _TOTAL_ABSORPTION_LOWPASS_HZ
+		_target_volume_db = _TOTAL_ABSORPTION_MUTE_DB
+	else:
+		# Move the cutoff on a log scale: equal steps sound equally darker.
+		var lp_cutoff := exp(lerpf(log(open_hz), log(occl_hz), clampf(muffle, 0.0, 1.0)))
+
+		# Apply volume reduction from low-frequency blocking.
+		# Cap at the configured maximum to avoid silence behind many walls.
+		vol_reduction_db = minf(vol_reduction_db, max_occlusion_volume_reduction)
+		_occlusion_volume_db = vol_reduction_db
+		_target_volume_db = maxf(_target_volume_db - vol_reduction_db, minimum_volume_db)
+
+		# Apply occlusion strength.
+		# 0–1 : lerp from open toward the computed cutoff.
+		# >1  : push past occluded cutoff toward a 20 Hz hard floor.
+		var strength_floor := 20.0
+		if occlusion_strength <= 1.0:
+			_target_lowpass_cutoff = lerpf(open_hz, lp_cutoff, occlusion_strength)
+		else:
+			var excess := (occlusion_strength - 1.0) / 4.0
+			_target_lowpass_cutoff = lerpf(lp_cutoff, strength_floor, excess)
+
+	# Emit occlusion signals once the new values are known.
+	var cutoff_changed := absf(_target_lowpass_cutoff - _last_emitted_occlusion_cutoff) > maxf(1.0, _last_emitted_occlusion_cutoff * 0.01)
+	if wall_count != prev_wall_count or (wall_count > 0 and cutoff_changed):
+		_last_emitted_occlusion_cutoff = _target_lowpass_cutoff
 		emit_signal("occlusion_changed", wall_count, _target_lowpass_cutoff)
 		if wall_count > 0 and prev_wall_count == 0:
 			emit_signal("audio_occluded", listener, wall_count)
 		elif wall_count == 0 and prev_wall_count > 0:
 			emit_signal("audio_unoccluded", listener)
-
-	if wall_count == 0:
-		_target_lowpass_cutoff = open_hz
-		return
-
-	# Any soundproof wall in the path fully occludes direct sound.
-	if total_absorption_blocked:
-		_hard_muted_by_total_absorption = true
-		_active_total_absorption_transition_speed = total_absorption_transition_speed
-		_target_lowpass_cutoff = _TOTAL_ABSORPTION_LOWPASS_HZ
-		_target_volume_db = _TOTAL_ABSORPTION_MUTE_DB
-		return
-
-	# Clamp so combined cutoff never drops below the minimum.
-	lp_cutoff = clampf(lp_cutoff, occl_hz, open_hz)
-
-	# Apply volume reduction from low-frequency blocking.
-	# Cap at the configured maximum to avoid silence behind many walls.
-	vol_reduction_db = minf(vol_reduction_db, max_occlusion_volume_reduction)
-	_target_volume_db = maxf(_target_volume_db - vol_reduction_db, minimum_volume_db)
-
-	# Apply occlusion strength.
-	# 0–1 : lerp from open toward the computed cutoff.
-	# >1  : push past occluded cutoff toward a 20 Hz hard floor.
-	var strength_floor := 20.0
-	if occlusion_strength <= 1.0:
-		_target_lowpass_cutoff = lerpf(open_hz, lp_cutoff, occlusion_strength)
-	else:
-		var excess := (occlusion_strength - 1.0) / 4.0
-		_target_lowpass_cutoff = lerpf(lp_cutoff, strength_floor, excess)
 #endregion
 
 #region DEBUG OVERLAY
+const _DBG_TEXT := Color(0.92, 0.94, 0.97)
+const _DBG_GOOD := Color(0.45, 0.9, 0.6)
+const _DBG_WARN := Color(1.0, 0.8, 0.35)
+const _DBG_BAD := Color(1.0, 0.45, 0.45)
+const _DBG_RAYS_MAX_H := 200.0
+const _DBG_OVERLAY_SCENE := preload("debug/debug_overlay.tscn")
+const _DBG_PANEL_SCENE := preload("debug/debug_panel.tscn")
+const _DBG_ROW_SCENE := preload("debug/debug_row.tscn")
+const _DBG_CONNECTOR_SCENE := preload("debug/debug_connector.tscn")
+
+
+## Adds the overlay the panels stack in, shared by every player. In the
+## editor it sits in the 3D view; in game it goes above the game's own UI.
 func _ensure_shared_debug_container() -> void:
-	## Creates the shared debug container used by all instances.
-	## In the editor the overlay is parented to the 3D viewport's SubViewport
-	## so it stays confined to the 3D view.  At runtime a CanvasLayer is used
-	## so the overlay renders on top of all game content.
+	if _debug_shared_layer != null and is_instance_valid(_debug_shared_layer):
+		return
+	_debug_shared_layer = _DBG_OVERLAY_SCENE.instantiate()
+	_debug_shared_vbox = _debug_shared_layer.get_node("%SourceList")
+	_debug_shared_lines = _debug_shared_layer.get_node("%Connectors")
 	if Engine.is_editor_hint():
-		# In-editor: skip CanvasLayer — add directly to the 3D SubViewport.
-		if _debug_shared_scroll != null and is_instance_valid(_debug_shared_scroll):
-			return
+		(_debug_shared_layer.get_node("%DebugScroll") as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		get_viewport().add_child(_debug_shared_layer)
+		return
+	get_tree().root.add_child.call_deferred(_debug_shared_layer)
 
-		_debug_shared_scroll = ScrollContainer.new()
-		_debug_shared_scroll.name = "DebugScroll"
-		_debug_shared_scroll.anchor_left = 0.0
-		_debug_shared_scroll.anchor_top = 0.0
-		_debug_shared_scroll.anchor_right = 0.0
-		_debug_shared_scroll.anchor_bottom = 1.0
-		_debug_shared_scroll.offset_left = 8.0
-		_debug_shared_scroll.offset_top = 8.0
-		_debug_shared_scroll.offset_right = 460.0
-		_debug_shared_scroll.offset_bottom = -8.0
-		_debug_shared_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		_debug_shared_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-		_debug_shared_vbox = VBoxContainer.new()
-		_debug_shared_vbox.name = "SourceList"
-		_debug_shared_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_debug_shared_vbox.add_theme_constant_override("separation", 6)
-
-		_debug_shared_scroll.add_child(_debug_shared_vbox)
-		get_viewport().add_child(_debug_shared_scroll)
-	else:
-		# Runtime: use a CanvasLayer on the root so it renders above game UI.
-		if _debug_shared_layer != null and is_instance_valid(_debug_shared_layer):
-			return
-
-		_debug_shared_layer = CanvasLayer.new()
-		_debug_shared_layer.name = "SpatialAudioDebugOverlay"
-		_debug_shared_layer.layer = 100
-
-		_debug_shared_scroll = ScrollContainer.new()
-		_debug_shared_scroll.name = "DebugScroll"
-		_debug_shared_scroll.anchor_left = 0.0
-		_debug_shared_scroll.anchor_top = 0.0
-		_debug_shared_scroll.anchor_right = 0.0
-		_debug_shared_scroll.anchor_bottom = 1.0
-		_debug_shared_scroll.offset_left = 8.0
-		_debug_shared_scroll.offset_top = 8.0
-		_debug_shared_scroll.offset_right = 460.0
-		_debug_shared_scroll.offset_bottom = -8.0
-		_debug_shared_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-
-		_debug_shared_vbox = VBoxContainer.new()
-		_debug_shared_vbox.name = "SourceList"
-		_debug_shared_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_debug_shared_vbox.add_theme_constant_override("separation", 6)
-
-		_debug_shared_scroll.add_child(_debug_shared_vbox)
-		_debug_shared_layer.add_child(_debug_shared_scroll)
-		get_tree().root.add_child.call_deferred(_debug_shared_layer)
+## Fills a list with [key, value, colour] rows, reusing its rows.
+static func _dbg_fill(list: Control, rows: Array) -> void:
+	while list.get_child_count() < rows.size():
+		list.add_child(_DBG_ROW_SCENE.instantiate())
+	for i in list.get_child_count():
+		var row_node := list.get_child(i)
+		var shown := i < rows.size()
+		row_node.visible = shown
+		if shown:
+			var row: Array = rows[i]
+			(row_node.get_node("Key") as Label).text = row[0]
+			var v := row_node.get_node("Value") as Label
+			v.text = row[1]
+			v.add_theme_color_override("font_color", row[2] if row.size() > 2 else _DBG_TEXT)
 
 
 func _setup_debug_overlay() -> void:
 	_ensure_shared_debug_container()
 
-	_debug_panel = PanelContainer.new()
+	_debug_panel = _DBG_PANEL_SCENE.instantiate()
 	_debug_panel.name = "DebugPanel_%s" % name
-	_debug_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-	var stylebox := StyleBoxFlat.new()
-	stylebox.bg_color = Color(0.0, 0.0, 0.0, 0.65)
-	stylebox.corner_radius_top_left = 6
-	stylebox.corner_radius_top_right = 6
-	stylebox.corner_radius_bottom_left = 6
-	stylebox.corner_radius_bottom_right = 6
-	stylebox.content_margin_left = 10.0
-	stylebox.content_margin_right = 10.0
-	stylebox.content_margin_top = 6.0
-	stylebox.content_margin_bottom = 6.0
-	_debug_panel.add_theme_stylebox_override("panel", stylebox)
-
-	var outer_vbox := VBoxContainer.new()
-	outer_vbox.name = "OuterVBox"
-
-	# Header bar with minimize button and title.
-	var header := HBoxContainer.new()
-	header.name = "Header"
-
-	_debug_minimize_btn = Button.new()
-	_debug_minimize_btn.name = "MinBtn"
-	_debug_minimize_btn.text = "▼"
-	_debug_minimize_btn.flat = true
-	_debug_minimize_btn.custom_minimum_size = Vector2(20, 20)
-	_debug_minimize_btn.add_theme_color_override("font_color", Color.LIGHT_GRAY)
-	_debug_minimize_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	_debug_minimize_btn.add_theme_font_size_override("font_size", 13)
-	_debug_minimize_btn.pressed.connect(_on_debug_minimize_toggled)
-	header.add_child(_debug_minimize_btn)
-
-	_debug_header_label = RichTextLabel.new()
-	_debug_header_label.name = "HeaderLabel"
-	_debug_header_label.bbcode_enabled = true
-	_debug_header_label.fit_content = true
-	_debug_header_label.scroll_active = false
-	_debug_header_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_debug_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_debug_header_label.add_theme_font_size_override("normal_font_size", 13)
-	_debug_header_label.add_theme_font_size_override("bold_font_size", 14)
-	_debug_header_label.add_theme_color_override("default_color", Color.WHITE)
-	header.add_child(_debug_header_label)
-
-	outer_vbox.add_child(header)
-
-	# Content area (hidden when minimized).
-	_debug_content_vbox = VBoxContainer.new()
-	_debug_content_vbox.name = "Content"
-
-	# Main info label
-	_debug_overlay_label = RichTextLabel.new()
-	_debug_overlay_label.name = "Label"
-	_debug_overlay_label.bbcode_enabled = true
-	_debug_overlay_label.fit_content = true
-	_debug_overlay_label.custom_minimum_size = Vector2(420, 0)
-	_debug_overlay_label.scroll_active = false
-	_debug_overlay_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_debug_overlay_label.add_theme_font_size_override("normal_font_size", 13)
-	_debug_overlay_label.add_theme_font_size_override("bold_font_size", 14)
-	_debug_overlay_label.add_theme_color_override("default_color", Color.WHITE)
-	_debug_content_vbox.add_child(_debug_overlay_label)
-
-	# Collapsible ray list toggle button
-	_debug_rays_toggle = Button.new()
-	_debug_rays_toggle.name = "RaysToggle"
-	_debug_rays_toggle.text = "▶ Rays"
-	_debug_rays_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_debug_rays_toggle.flat = true
-	_debug_rays_toggle.add_theme_color_override("font_color", Color.LIGHT_GRAY)
-	_debug_rays_toggle.add_theme_color_override("font_hover_color", Color.WHITE)
-	_debug_rays_toggle.add_theme_font_size_override("font_size", 13)
+	_debug_accent_bar = _debug_panel.get_node("%AccentBar")
+	_debug_title = _debug_panel.get_node("%Title")
+	_debug_details_btn = _debug_panel.get_node("%DetailsButton")
+	_debug_status = _debug_panel.get_node("%Status")
+	_debug_summary_grid = _debug_panel.get_node("%Summary")
+	_debug_level_bar = _debug_panel.get_node("%LevelBar")
+	_debug_details_box = _debug_panel.get_node("%Details")
+	_debug_sound_grid = _debug_panel.get_node("%SoundRows")
+	_debug_walls_grid = _debug_panel.get_node("%WallsRows")
+	_debug_room_grid = _debug_panel.get_node("%RoomRows")
+	_debug_route_head = _debug_panel.get_node("%RouteHead")
+	_debug_route_grid = _debug_panel.get_node("%RouteRows")
+	_debug_rays_toggle = _debug_panel.get_node("%RaysToggle")
+	_debug_rays_scroll = _debug_panel.get_node("%RaysScroll")
+	_debug_rays_label = _debug_panel.get_node("%RaysList")
+	_debug_hint = _debug_panel.get_node("%Hint")
+	_debug_details_btn.pressed.connect(_toggle_debug_details)
 	_debug_rays_toggle.pressed.connect(_on_rays_toggle_pressed)
-	_debug_content_vbox.add_child(_debug_rays_toggle)
-
-	# Scrollable container for ray distances
-	_debug_rays_scroll = ScrollContainer.new()
-	_debug_rays_scroll.name = "RaysScroll"
-	_debug_rays_scroll.custom_minimum_size = Vector2(420, 0)
-	_debug_rays_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_debug_rays_scroll.visible = false  # collapsed by default
-
-	_debug_rays_label = RichTextLabel.new()
-	_debug_rays_label.name = "RaysLabel"
-	_debug_rays_label.bbcode_enabled = true
-	_debug_rays_label.fit_content = true
-	_debug_rays_label.custom_minimum_size = Vector2(420, 0)
-	_debug_rays_label.scroll_active = false
-	_debug_rays_label.mouse_filter = Control.MOUSE_FILTER_PASS
-	_debug_rays_label.add_theme_font_size_override("normal_font_size", 13)
-	_debug_rays_label.add_theme_color_override("default_color", Color.WHITE)
 	_debug_rays_label.meta_clicked.connect(_on_ray_meta_clicked)
-
-	_debug_rays_scroll.add_child(_debug_rays_label)
-	_debug_content_vbox.add_child(_debug_rays_scroll)
-
-	# Collapsible navigation/proxy diagnostics (only shown while in proxy mode).
-	_debug_navigation_toggle = Button.new()
-	_debug_navigation_toggle.name = "NavigationToggle"
-	_debug_navigation_toggle.text = "▶ Navigation"
-	_debug_navigation_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_debug_navigation_toggle.flat = true
-	_debug_navigation_toggle.visible = false
-	_debug_navigation_toggle.add_theme_color_override("font_color", Color.LIGHT_GRAY)
-	_debug_navigation_toggle.add_theme_color_override("font_hover_color", Color.WHITE)
-	_debug_navigation_toggle.add_theme_font_size_override("font_size", 13)
-	_debug_navigation_toggle.pressed.connect(_on_navigation_toggle_pressed)
-	_debug_content_vbox.add_child(_debug_navigation_toggle)
-
-	_debug_navigation_scroll = ScrollContainer.new()
-	_debug_navigation_scroll.name = "NavigationScroll"
-	_debug_navigation_scroll.custom_minimum_size = Vector2(420, 0)
-	_debug_navigation_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_debug_navigation_scroll.visible = false
-
-	_debug_navigation_label = RichTextLabel.new()
-	_debug_navigation_label.name = "NavigationLabel"
-	_debug_navigation_label.bbcode_enabled = true
-	_debug_navigation_label.fit_content = true
-	_debug_navigation_label.custom_minimum_size = Vector2(420, 0)
-	_debug_navigation_label.scroll_active = false
-	_debug_navigation_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_debug_navigation_label.add_theme_font_size_override("normal_font_size", 13)
-	_debug_navigation_label.add_theme_color_override("default_color", Color.WHITE)
-
-	_debug_navigation_scroll.add_child(_debug_navigation_label)
-	_debug_content_vbox.add_child(_debug_navigation_scroll)
-
-	outer_vbox.add_child(_debug_content_vbox)
-	_debug_panel.add_child(outer_vbox)
 	_debug_shared_vbox.add_child(_debug_panel)
 
-	# Connector line (on the shared container, outside the scroll).
-	_debug_connector_line = Line2D.new()
+	# Line from the panel to the sound, drawn outside the scroll list.
+	_debug_connector_line = _DBG_CONNECTOR_SCENE.instantiate()
 	_debug_connector_line.name = "Connector_%s" % name
-	_debug_connector_line.width = 1.5
-	_debug_connector_line.default_color = Color.WHITE
-	_debug_connector_line.z_index = -1
-	if Engine.is_editor_hint():
-		# In the editor there's no CanvasLayer — parent to the viewport.
-		get_viewport().add_child(_debug_connector_line)
-	else:
-		_debug_shared_layer.add_child(_debug_connector_line)
-	_refresh_navigation_debug_visibility()
+	_debug_shared_lines.add_child(_debug_connector_line)
+	_apply_debug_theme()
+	_sync_debug_details()
 
 
-func _on_debug_minimize_toggled() -> void:
-	_debug_minimized = not _debug_minimized
-	if _debug_content_vbox != null:
-		_debug_content_vbox.visible = not _debug_minimized
-	if _debug_minimize_btn != null:
-		_debug_minimize_btn.text = "▶" if _debug_minimized else "▼"
+func _apply_debug_theme() -> void:
+	if _debug_panel == null:
+		return
+	_debug_accent_bar.color = debug_accent_color
+	var fill := _debug_level_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill != null:
+		fill.bg_color = debug_accent_color
+	_debug_connector_line.default_color = Color(debug_accent_color, 0.55)
 
-	# Emit debug overlay visibility toggle
-	if _debug_content_vbox != null:
-		emit_signal("debug_overlay_toggled", _debug_content_vbox.visible)
+
+## Shows or hides the details on every panel.
+func _toggle_debug_details() -> void:
+	_debug_details_shown = not _debug_details_shown
+	_sync_debug_details()
+	debug_overlay_toggled.emit(_debug_details_shown)
+
+
+func _sync_debug_details() -> void:
+	if _debug_details_box == null:
+		return
+	_debug_details_box.visible = _debug_details_shown
+	_debug_details_btn.text = ("Less  %s" if _debug_details_shown else "More  %s") % OS.get_keycode_string(debug_toggle_details_key)
+	_debug_hint.visible = _debug_details_shown
+	_update_debug_hint()
+
+
+func _update_debug_hint() -> void:
+	var keys := [OS.get_keycode_string(debug_toggle_effects_key), OS.get_keycode_string(debug_toggle_shapes_key)]
+	var text := "%s effects   %s shapes" % keys
+	# A path agent adds its own keys.
+	if _external_navigation_debug_active and _external_navigation_debug.has("keys"):
+		text += "   " + str(_external_navigation_debug["keys"])
+	_debug_hint.text = text
 
 
 func _on_rays_toggle_pressed() -> void:
 	_debug_rays_expanded = not _debug_rays_expanded
 	_debug_rays_scroll.visible = _debug_rays_expanded
-	if _debug_rays_toggle != null:
-		var omni_count := maxi(_ray_names.size() - 1, 0)
-		var arrow := "▼" if _debug_rays_expanded else "▶"
-		_debug_rays_toggle.text = "%s Rays (%d)" % [arrow, omni_count]
-
-
-func _on_navigation_toggle_pressed() -> void:
-	_debug_navigation_expanded = not _debug_navigation_expanded
-	_refresh_navigation_debug_visibility()
-
-
-func _refresh_navigation_debug_visibility() -> void:
-	if _debug_navigation_toggle == null or _debug_navigation_scroll == null:
-		return
-	var visible := _external_navigation_debug_active
-	_debug_navigation_toggle.visible = visible
-	_debug_navigation_scroll.visible = visible and _debug_navigation_expanded
-	if _debug_navigation_toggle.visible:
-		var arrow := "▼" if _debug_navigation_expanded else "▶"
-		_debug_navigation_toggle.text = "%s Navigation" % arrow
-
-
-func _format_navigation_debug_text() -> String:
-	if not _external_navigation_debug_active:
-		return ""
-	var d := _external_navigation_debug
-	var profile := str(d.get("profile", ""))
-	var node_name := str(d.get("agent_name", ""))
-	var path_points := int(d.get("path_points", 0))
-	var graph_points := int(d.get("graph_points", 0))
-	var graph_edges := int(d.get("graph_edges", 0))
-	var path_len := float(d.get("path_length", 0.0))
-	var direct_len := float(d.get("direct_distance", 0.0))
-	var detour_ratio := float(d.get("detour_ratio", 1.0))
-	var proxy_to_listener := float(d.get("proxy_to_listener", 0.0))
-	var proxy_to_origin := float(d.get("proxy_to_origin", 0.0))
-	var target_delta := float(d.get("proxy_to_target", 0.0))
-	var in_backoff := bool(d.get("proxy_backoff_active", false))
-	var spring_active := bool(d.get("spring_arm_active", false))
-	var spring_from_end := float(d.get("spring_arm_distance_from_end", 0.0))
-	var waypoint_idx := int(d.get("proxy_waypoint_index", 0))
-	var update_hz := float(d.get("update_hz", 0.0))
-
-	var txt := ""
-	txt += "Agent           [color=white]%s[/color]\n" % node_name
-	txt += "Profile         [color=yellow]%s[/color]\n" % profile
-	txt += "Path            [color=yellow]%d pts[/color]  len: %.2f m  direct: %.2f m  ratio: %.2f\n" % [path_points, path_len, direct_len, detour_ratio]
-	txt += "Graph           [color=yellow]%d pts[/color]  %d edges\n" % [graph_points, graph_edges]
-	txt += "Proxy           waypoint: %d  to listener: %.2f m  to origin: %.2f m\n" % [waypoint_idx, proxy_to_listener, proxy_to_origin]
-	txt += "Proxy target    delta: %.2f m  backoff: %s  spring: %s\n" % [target_delta, "ON" if in_backoff else "OFF", "ON" if spring_active else "OFF"]
-	if spring_active:
-		txt += "Spring dist     %.2f m from path end\n" % spring_from_end
-	txt += "Solve rate      %.2f Hz\n" % update_hz
-	return txt
 
 
 func _on_ray_meta_clicked(meta: Variant) -> void:
 	var key := str(meta)
 	if key.begins_with("ray_"):
 		var idx := key.substr(4).to_int()
-		if not (_debug_ray_reflections_expanded is Dictionary):
-			_debug_ray_reflections_expanded = {}
 		_debug_ray_reflections_expanded[idx] = not _debug_ray_reflections_expanded.get(idx, false)
+
+
+static func _dbg_hz(hz: float) -> String:
+	return "open" if hz >= 19900.0 else "%d Hz" % int(hz)
 
 
 func _print_debug(listener: Node3D) -> void:
 	if not is_instance_valid(_debug_panel):
 		_setup_debug_overlay()
-
 	_debug_panel.visible = true
 
-	# Emit a compact debug dictionary for external tooling when requested
+	var dist := _listener_distance(listener)
 	var info := {
-		"distance": listener.global_position.distance_to(global_position),
+		"distance": dist,
 		"volume_db_target": _target_volume_db,
 		"lowpass_cutoff": _target_lowpass_cutoff,
 		"reverb_room_size": _target_reverb_room_size,
@@ -2081,206 +2143,205 @@ func _print_debug(listener: Node3D) -> void:
 	}
 	if _external_navigation_debug_active:
 		info["navigation"] = _external_navigation_debug
-	emit_signal("spatial_audio_debug", info)
+	spatial_audio_debug.emit(info)
 
-	var effective_max_dist := max_distance if max_distance > 0.0 else max_raycast_distance
-	var dist_to_listener := listener.global_position.distance_to(global_position)
+	if _debug_details_box.visible != _debug_details_shown:
+		_sync_debug_details()
+	elif _debug_details_shown:
+		_update_debug_hint()
+	var nav := _external_navigation_debug if _external_navigation_debug_active else {}
+	var nav_state := str(nav.get("state", ""))
+	var effects_off := global_effects_disabled or not effects_enabled
 
-	# Update header (always visible, even when minimized).
-	var fps := Engine.get_frames_per_second()
-	var frame_time_ms := 1000.0 / maxf(fps, 1.0)
-	var fps_col := "green" if fps >= 60 else ("yellow" if fps >= 30 else "red")
-	var header_text := "[b][color=cyan]SpatialAudio[/color]  [color=white]%s[/color][/b]" % name
-	if not _debug_minimized:
-		header_text += "  [color=%s]%d FPS[/color]  [color=gray](%.1f ms)[/color]" % [fps_col, fps, frame_time_ms]
-	if _debug_header_label != null:
-		_debug_header_label.text = header_text
+	# Header and status line.
+	_debug_title.text = get_parent().name if name == "Audio" and get_parent() != null else str(name)
+	var parts: PackedStringArray = []
+	parts.append("Playing" if playing else "Stopped")
+	parts.append("Outdoor" if _openness > 0.5 else ("Semi-open" if _openness > 0.1 else "Indoor"))
+	if effects_off:
+		parts.append("Effects off")
+	parts.append("%d FPS" % Engine.get_frames_per_second())
+	_debug_status.text = "   ".join(parts)
 
-	if _debug_minimized:
+	# Summary.
+	var rows: Array = []
+	var dist_text := "%.1f m" % dist
+	if has_external_distance():
+		dist_text += "  routed"
+	rows.append(["Distance", dist_text])
+	rows.append(["Level", ("%.1f dB" % volume_db) if playing else "silent"])
+	if _hard_muted_by_total_absorption:
+		rows.append(["Walls", "blocked", _DBG_BAD])
+	elif _last_wall_count == 0:
+		rows.append(["Walls", "none", _DBG_GOOD])
+	else:
+		rows.append(["Walls", "%d   %s" % [_last_wall_count, ", ".join(_last_wall_materials)], _DBG_WARN])
+	var cut := _combined_cutoff()
+	rows.append(["Lowpass", _dbg_hz(cut) + ("  bypassed" if effects_off else ""), _DBG_TEXT if cut >= 19900.0 else _DBG_WARN])
+	if room_size_reverb:
+		rows.append(["Reverb", "bypassed" if effects_off else "size %.2f   wet %.2f" % [_target_reverb_room_size, _target_reverb_wetness]])
+	if _external_navigation_debug_active:
+		match nav_state:
+			"DIRECT":
+				rows.append(["Route", "direct", _DBG_GOOD])
+			"ROUTED":
+				var corners := int(nav.get("corners", 0))
+				rows.append(["Route", "%d corner%s   %.0f° bend" % [corners, "" if corners == 1 else "s", float(nav.get("bend_degrees", 0.0))], _DBG_WARN])
+			_:
+				rows.append(["Route", "no route", _DBG_BAD])
+	_dbg_fill(_debug_summary_grid, rows)
+	_debug_level_bar.value = clampf(db_to_linear(volume_db), 0.0, 1.0) if playing else 0.0
+
+	if not _debug_details_shown:
 		return
 
-	# Occlusion info
-	var is_occluded := _last_wall_count > 0
-
-	# Current effect values (what the bus is actually using right now)
-	var cur_lowpass_hz := _lowpass_filter.cutoff_hz if _lowpass_filter != null else -1.0
-	var cur_reverb_wet := _reverb_effect.wet if _reverb_effect != null else -1.0
-	var cur_reverb_room := _reverb_effect.room_size if _reverb_effect != null else -1.0
-	var cur_reverb_damp := _reverb_effect.damping if _reverb_effect != null else -1.0
-
-	# Build BBCode text (header is separate, content starts from separator).
-	var t := "[color=gray][/color]\n"
-	t += "Listener dist   [color=yellow]%.2f m[/color]  (max: %.1f m)\n" % [dist_to_listener, effective_max_dist]
-
+	# Sound.
+	rows = []
+	rows.append(["Volume", "%.1f dB  →  %.1f dB" % [volume_db, _target_volume_db]])
+	var cur_cut := _lowpass_filter.cutoff_hz if _lowpass_filter != null else 20000.0
+	rows.append(["Lowpass", "%s  →  %s" % [_dbg_hz(cur_cut), _dbg_hz(_combined_cutoff())]])
 	if enable_volume_attenuation:
-		var outer_r := inner_radius + falloff_distance
-		var zone := "INNER" if dist_to_listener <= inner_radius else ("FALLOFF" if dist_to_listener < outer_r else "OUTSIDE")
-		var zone_col := "green" if zone == "INNER" else ("yellow" if zone == "FALLOFF" else "red")
-		t += "Attenuation     [color=cyan]%.1f m[/color] / [color=orange]%.1f m[/color]  zone: [color=%s]%s[/color]\n" % [inner_radius, outer_r, zone_col, zone]
-		t += "Atten. func     %s\n" % AttenuationFunction.keys()[attenuation_function]
-		if not is_equal_approx(inner_radius_panning_strength, 1.0):
-			t += "Panning         [color=yellow]%.2f[/color]  → %.2f  (inner: x%.2f)\n" % [panning_strength, _target_panning_strength, inner_radius_panning_strength]
-
-	if enable_air_absorption:
-		var combined := minf(_target_lowpass_cutoff, _target_air_absorption_cutoff)
-		t += "Air absorption  [color=yellow]%.0f Hz[/color]  → %.0f Hz  (%.0f–%.0f m)\n" % [_target_air_absorption_cutoff, combined, air_absorption_min_distance, air_absorption_max_distance]
-
-	if is_occluded:
-		var walls_str := ", ".join(_last_wall_materials) if _last_wall_materials.size() > 0 else ""
-		t += "Occluded        [color=red]YES[/color]  (%d wall%s)\n" % [_last_wall_count, "s" if _last_wall_count != 1 else ""]
-		if walls_str != "":
-			t += "  Materials     [color=gray]%s[/color]\n" % walls_str
+		var outer := inner_radius + falloff_distance
+		var zone := "inside" if dist <= inner_radius else ("falloff" if dist < outer else "out of range")
+		rows.append(["Range", "%.1f m  to  %.1f m   %s" % [inner_radius, outer, zone]])
+		rows.append(["Curve", AttenuationFunction.keys()[attenuation_function].capitalize()])
 	else:
-		t += "Occluded        [color=green]NO[/color]\n"
+		var max_d := max_distance if max_distance > 0.0 else max_raycast_distance
+		rows.append(["Range", "%.1f m" % max_d])
+	if not is_equal_approx(inner_radius_panning_strength, 1.0):
+		rows.append(["Panning", "%.2f  →  %.2f" % [panning_strength, _target_panning_strength]])
+	if enable_air_absorption:
+		rows.append(["Air", _dbg_hz(_target_air_absorption_cutoff)])
+	if _external_lowpass_hz < 19900.0:
+		rows.append(["Bend", _dbg_hz(_external_lowpass_hz)])
+	rows.append(["Bus", "%s  (%d)" % [_bus_name, _bus_idx]])
+	_dbg_fill(_debug_sound_grid, rows)
 
-	t += "Lowpass cutoff  [color=yellow]%.0f Hz[/color]  → %.0f Hz\n" % [cur_lowpass_hz, _target_lowpass_cutoff]
-	t += "Reverb wet      [color=yellow]%.3f[/color]  → %.3f  (max: %.2f)\n" % [cur_reverb_wet, _target_reverb_wetness, max_reverb_wetness]
-	t += "Reverb room     [color=yellow]%.3f[/color]  → %.3f\n" % [cur_reverb_room, _target_reverb_room_size]
-	t += "Reverb damp     [color=yellow]%.3f[/color]  → %.3f\n" % [cur_reverb_damp, _target_reverb_damping]
+	# Walls.
+	rows = []
+	rows.append(["Cutoff", _dbg_hz(_target_lowpass_cutoff)])
+	if _last_wall_losses_db.size() > 0:
+		var losses: PackedStringArray = []
+		for loss in _last_wall_losses_db:
+			losses.append("%.0f dB" % loss)
+		rows.append(["Loss", ", ".join(losses)])
+	if _occlusion_volume_db > 0.0:
+		rows.append(["Volume", "-%.1f dB" % _occlusion_volume_db])
+	_dbg_fill(_debug_walls_grid, rows)
 
-	# Surface absorption summary
-	if surface_absorption:
-		var valid_abs := []
-		for a in _last_wall_absorptions:
-			if typeof(a) == TYPE_FLOAT and a >= 0.0:
-				valid_abs.append(a)
-		# Avg absorption for surfaces
-		var _abs_sum := 0.0
-		var _abs_count := 0
-		for i in range(_ray_absorptions.size()):
-			if _ray_absorptions[i] >= 0.0:
-				_abs_sum += _ray_absorptions[i]
-				_abs_count += 1
-		var avg_abs := _abs_sum / float(maxi(_abs_count, 1))
-		t += "Avg absorption  [color=yellow]%.2f[/color]  (%d surfaces)\n" % [avg_abs, _abs_count]
-
-	var openness_pct := _openness * 100.0
-	var env_label := "OUTDOOR" if _openness > 0.5 else ("SEMI-OPEN" if _openness > 0.1 else "INDOOR")
-	var env_col := "cyan" if _openness > 0.5 else ("yellow" if _openness > 0.1 else "green")
-	t += "Openness        [color=%s]%.0f%% %s[/color]\n" % [env_col, openness_pct, env_label]
-	if ignore_floor:
-		t += "Floor ignore    [color=green]ON[/color]  (" + String.num(floor_angle_threshold, 0) + " deg)\n"
-
-	# Estimated room size from average hit distances (excluding escaped + floor-ignored + Target).
-	var _hit_sum := 0.0
-	var _hit_count := 0
-	var _floor_cos := cos(deg_to_rad(floor_angle_threshold))
-	for i in range(_distances.size() - 1):  # skip last entry (Target ray)
-		if ignore_floor and i < _ray_directions.size() and _ray_directions[i].y <= -_floor_cos:
+	# Room.
+	rows = []
+	if _reverb_effect != null:
+		rows.append(["Wet", "%.2f  →  %.2f" % [_reverb_effect.wet, _target_reverb_wetness]])
+		rows.append(["Size", "%.2f  →  %.2f" % [_reverb_effect.room_size, _target_reverb_room_size]])
+		rows.append(["Damping", "%.2f  →  %.2f" % [_reverb_effect.damping, _target_reverb_damping]])
+	var hit_sum := 0.0
+	var hits := 0
+	var floor_cos := cos(deg_to_rad(floor_angle_threshold))
+	for i in range(_distances.size() - 1):
+		if ignore_floor and i < _ray_directions.size() and _ray_directions[i].y <= -floor_cos:
 			continue
-		var ray_escaped := i < _reflection_escaped.size() and _reflection_escaped[i]
-		if not ray_escaped and _distances[i] > 0.0:
-			_hit_sum += _distances[i]
-			_hit_count += 1
-	var avg_dist := _hit_sum / float(maxi(_hit_count, 1))
-	t += "Est. room size  [color=yellow]~%.1f m[/color]  (avg of %d hits)\n" % [avg_dist * 2.0, _hit_count]
+		var escaped := i < _reflection_escaped.size() and _reflection_escaped[i]
+		if not escaped and _distances[i] > 0.0:
+			hit_sum += _distances[i]
+			hits += 1
+	rows.append(["Room", "about %.0f m across   %.0f%% open" % [hit_sum / maxf(hits, 1) * 2.0, _openness * 100.0]])
+	if surface_absorption:
+		var abs_sum := 0.0
+		var band_sum := Vector3.ZERO
+		var n := 0
+		for i in _ray_absorptions.size():
+			if _ray_absorptions[i] >= 0.0:
+				abs_sum += _ray_absorptions[i]
+				band_sum += _ray_band_absorptions[i]
+				n += 1
+		var bands := (band_sum / maxf(n, 1)).clamp(Vector3.ZERO, Vector3.ONE)
+		rows.append(["Absorbs", "%.2f   low %.2f   high %.2f" % [abs_sum / maxf(n, 1), bands.x, bands.z]])
+	_dbg_fill(_debug_room_grid, rows)
 
-	t += "Volume          [color=yellow]%.1f dB[/color]  → %.1f dB\n" % [volume_db, _target_volume_db]
-	t += "Effects         %s  (global off: %s)\n" % [
-		"[color=green]ON[/color]" if effects_enabled else "[color=red]OFF[/color]",
-		"[color=red]YES[/color]" if global_effects_disabled else "[color=green]NO[/color]"
-	]
-	t += "Bus             %s (idx %d)\n" % [_bus_name, _bus_idx]
+	# Route.
+	_debug_route_head.visible = _external_navigation_debug_active
+	_debug_route_grid.visible = _external_navigation_debug_active
+	if _external_navigation_debug_active:
+		rows = []
+		rows.append(["Agent", str(nav.get("agent_name", ""))])
+		rows.append(["State", nav_state.capitalize()])
+		rows.append(["Length", "%.1f m   straight %.1f m" % [float(nav.get("route_length", 0.0)), float(nav.get("direct_distance", 0.0))]])
+		rows.append(["Emitter", "%.1f m away" % float(nav.get("emitter_distance", 0.0))])
+		var fill_text := "%d cells of %.2f m   %.0f ms" % [int(nav.get("cells", 0)), float(nav.get("cell_size", 0.0)), float(nav.get("build_ms", 0.0))]
+		if bool(nav.get("building", false)):
+			fill_text += "   updating"
+		rows.append(["Fill", fill_text])
+		_dbg_fill(_debug_route_grid, rows)
 
-	var key_name := OS.get_keycode_string(debug_toggle_effects_key)
-	var shapes_key_name := OS.get_keycode_string(debug_toggle_shapes_key)
-	t += "[color=gray]Press [color=white][b]%s[/b][/color] to toggle effects  |  [color=white][b]%s[/b][/color] to toggle shapes[/color]\n" % [key_name, shapes_key_name]
-
-	t += "Ray mode        %s  (%d omni rays)\n" % [
-		RayDistribution.keys()[ray_distribution],
-		_ray_names.size() - 1  # exclude Target
-	]
-
-	_debug_overlay_label.text = t
-	_refresh_navigation_debug_visibility()
-	if _external_navigation_debug_active and _debug_navigation_label != null:
-		_debug_navigation_label.text = _format_navigation_debug_text()
-	elif _debug_navigation_label != null:
-		_debug_navigation_label.text = ""
-
-	# Update the toggle button text
-	if _debug_rays_toggle != null:
-		var omni_count := maxi(_ray_names.size() - 1, 0)
-		var arrow := "▼" if _debug_rays_expanded else "▶"
-		_debug_rays_toggle.text = "%s Rays (%d)" % [arrow, omni_count]
-
-	# Update the ray list content (even when collapsed, so it's ready)
-	if _debug_rays_label != null:
-		var max_scroll_h := 200.0  # cap the scroll area height
-		var r := ""
-		var floor_cos := cos(deg_to_rad(floor_angle_threshold))
-		for i in range(_distances.size()):
-			var ray_name : String = _ray_names[i] if i < _ray_names.size() else "?"
-			var has_reflections := (i < _reflection_paths.size() and _reflection_paths[i].size() > 2)
-			var escaped := (i < _reflection_escaped.size() and _reflection_escaped[i])
-			var d_str : String
-			var is_floor_ignored := ignore_floor and i < _ray_directions.size() and _ray_directions[i].y <= -floor_cos
-
-			# Material tag for this ray (only for omni rays, not Target).
-			var mat_tag := ""
-			if surface_absorption and i < _ray_material_names.size() and _ray_material_names[i] != "":
-				var abs_val := _ray_absorptions[i] if i < _ray_absorptions.size() else -1.0
-				if abs_val >= 0.0:
-					mat_tag = "  [color=gray]%s (abs: %.2f)[/color]" % [_ray_material_names[i], abs_val]
-				else:
-					mat_tag = "  [color=gray]%s[/color]" % _ray_material_names[i]
-
-			if is_floor_ignored:
-				d_str = "(floor)"
-			elif escaped and not has_reflections:
-				d_str = "∞ (open)"
-			elif _distances[i] > 0.0:
-				d_str = "%.1fm" % _distances[i]
-			else:
-				d_str = "--"
-			if has_reflections:
-				if not (_debug_ray_reflections_expanded is Dictionary):
-					_debug_ray_reflections_expanded = {}
-				var is_expanded : bool = _debug_ray_reflections_expanded.get(i, false)
-				var arrow := "▼" if is_expanded else "▶"
-				var ref_count : int = _reflection_paths[i].size() - 2  # segments beyond the first
-				if escaped:
-					ref_count -= 1  # last segment is the escape, don't count it as a real reflection
-				var esc_tag := "  [color=red](escaped)[/color]" if escaped else ""
-				r += "[url=ray_%d]%s[/url] %-11s %s  [color=gray](%d refl)%s[/color]%s\n" % [i, arrow, ray_name, d_str, ref_count, esc_tag, mat_tag]
-				if is_expanded:
-					var path : Array = _reflection_paths[i]
-					for seg in range(path.size() - 1):
-						var seg_dist := (path[seg] as Vector3).distance_to(path[seg + 1] as Vector3)
-						var is_escape := (escaped and seg == path.size() - 2)
-						if seg == 0:
-							r += "    [color=#3388ff]● seg %d[/color]  [color=yellow]%.1fm[/color]\n" % [seg, seg_dist]
-						elif is_escape:
-							r += "    [color=red]● seg %d  %.1fm (escaped)[/color]\n" % [seg, seg_dist]
-						else:
-							r += "    [color=#b34dff]● seg %d[/color]  [color=yellow]%.1fm[/color]\n" % [seg, seg_dist]
-			else:
-				if is_floor_ignored:
-					r += "  %-14s [color=gray]%s[/color]%s\n" % [ray_name, d_str, mat_tag]
-				elif escaped:
-					r += "  %-14s [color=red]%s[/color]%s\n" % [ray_name, d_str, mat_tag]
-				else:
-					r += "  %-14s %s%s\n" % [ray_name, d_str, mat_tag]
-		_debug_rays_label.text = r
-
-	# Clamp scroll container height so it doesn't grow unbounded
-	if _debug_rays_expanded and _debug_rays_label != null and _debug_rays_scroll != null:
-		await get_tree().process_frame
-		if _debug_rays_label != null and _debug_rays_scroll != null:
-			var content_h := _debug_rays_label.get_combined_minimum_size().y
-			var max_scroll_h := 200.0
-			_debug_rays_scroll.custom_minimum_size.y = minf(content_h, max_scroll_h)
-			_debug_rays_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if content_h > max_scroll_h else ScrollContainer.SCROLL_MODE_DISABLED
-	if _external_navigation_debug_active and _debug_navigation_expanded and _debug_navigation_label != null and _debug_navigation_scroll != null:
-		await get_tree().process_frame
-		if _debug_navigation_label != null and _debug_navigation_scroll != null:
-			var nav_h := _debug_navigation_label.get_combined_minimum_size().y
-			var max_nav_h := 160.0
-			_debug_navigation_scroll.custom_minimum_size.y = minf(nav_h, max_nav_h)
-			_debug_navigation_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if nav_h > max_nav_h else ScrollContainer.SCROLL_MODE_DISABLED
+	# Rays.
+	var omni := maxi(_ray_names.size() - 1, 0)
+	_debug_rays_toggle.text = "%s  RAYS  %d  %s" % ["▾" if _debug_rays_expanded else "▸", omni, RayDistribution.keys()[ray_distribution].capitalize()]
+	if not _debug_rays_expanded:
+		return
+	var r := ""
+	var lines := 0
+	for i in _distances.size():
+		var ray_name: String = _ray_names[i] if i < _ray_names.size() else "?"
+		var has_refl := i < _reflection_paths.size() and _reflection_paths[i].size() > 2
+		var escaped := i < _reflection_escaped.size() and _reflection_escaped[i]
+		var floored := ignore_floor and i < _ray_directions.size() and _ray_directions[i].y <= -floor_cos
+		var d_str := "floor" if floored else ("open" if escaped and not has_refl else ("%.1f m" % _distances[i] if _distances[i] > 0.0 else "-"))
+		var mat := ""
+		if surface_absorption and i < _ray_material_names.size() and _ray_material_names[i] != "":
+			mat = "  [color=#8c99ad]%s[/color]" % _ray_material_names[i]
+		if has_refl:
+			var open: bool = _debug_ray_reflections_expanded.get(i, false)
+			var refl: int = _reflection_paths[i].size() - 2 - (1 if escaped else 0)
+			r += "[url=ray_%d]%s %s[/url]  %s  [color=#8c99ad]%d bounce%s%s[/color]%s\n" % [i, "▾" if open else "▸", ray_name, d_str, refl, "" if refl == 1 else "s", ", escaped" if escaped else "", mat]
+			lines += 1
+			if open:
+				var path: Array = _reflection_paths[i]
+				for seg in range(path.size() - 1):
+					var seg_d := (path[seg] as Vector3).distance_to(path[seg + 1] as Vector3)
+					var esc := escaped and seg == path.size() - 2
+					r += "      [color=#8c99ad]%d[/color]  %.1f m%s\n" % [seg, seg_d, "  escaped" if esc else ""]
+					lines += 1
+		else:
+			var c := "#8c99ad" if floored else ("#ff7373" if escaped else "#ebeff7")
+			r += "   %s  [color=%s]%s[/color]%s\n" % [ray_name, c, d_str, mat]
+			lines += 1
+	_debug_rays_label.text = r
+	# Cap the list's height without waiting a frame for layout.
+	var content_h := lines * 17.0
+	_debug_rays_scroll.custom_minimum_size.y = minf(content_h, _DBG_RAYS_MAX_H)
+	_debug_rays_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if content_h > _DBG_RAYS_MAX_H else ScrollContainer.SCROLL_MODE_DISABLED
 #endregion
 
 #region DEBUG DRAWING
+
+## Shows the panel while display_debug_info is on and the listener is in
+## range, and refreshes it ten times a second.
+func _update_debug_panel(delta: float) -> void:
+	if not display_debug_info:
+		_hide_debug_panel()
+		return
+	var listener := _get_listener()
+	if listener == null:
+		_hide_debug_panel()
+		return
+	if enable_volume_attenuation and _listener_distance(listener) > inner_radius + falloff_distance:
+		_hide_debug_panel()
+		return
+	_debug_refresh_left -= delta
+	var shown := is_instance_valid(_debug_panel) and _debug_panel.visible
+	var details_stale := _debug_details_box != null and _debug_details_box.visible != _debug_details_shown
+	if not shown or details_stale or _debug_refresh_left <= 0.0:
+		_debug_refresh_left = _DBG_REFRESH
+		_print_debug(listener)
+
+
+func _hide_debug_panel() -> void:
+	if is_instance_valid(_debug_panel):
+		_debug_panel.visible = false
+	if is_instance_valid(_debug_connector_line):
+		_debug_connector_line.visible = false
+
 
 func _update_debug_connector_line() -> void:
 	## Draws a 2D line from the debug overlay panel to the audio source's
@@ -2300,12 +2361,9 @@ func _update_debug_connector_line() -> void:
 		return
 
 	var screen_pos := camera.unproject_position(global_position)
-	# Anchor from the right edge, vertically centred on the panel.
+	# Anchor on the panel's right edge, level with the title.
 	var panel_rect := _debug_panel.get_global_rect()
-	var panel_anchor := Vector2(
-		panel_rect.position.x + panel_rect.size.x,
-		panel_rect.position.y + panel_rect.size.y * 0.5
-	)
+	var panel_anchor := Vector2(panel_rect.end.x, panel_rect.position.y + 24.0)
 	_debug_connector_line.clear_points()
 	_debug_connector_line.add_point(panel_anchor)
 	_debug_connector_line.add_point(screen_pos)

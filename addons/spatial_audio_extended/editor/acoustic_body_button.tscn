@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://addons/spatial_audio_extended/images/acoustic_body.svg" id="1_bjseg"]
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_cx32f"]
+
+[node name="AcousticBodyButton" type="Button" unique_id=1503979103]
+tooltip_text = "Add an AcousticBody child to this node"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_cx32f")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_cx32f")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_cx32f")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_cx32f")
+theme_override_font_sizes/font_size = 15
+theme_override_constants/h_separation = 4
+theme_override_constants/icon_max_width = 16
+text = "AcousticBody"
+icon = ExtResource("1_bjseg")
+flat = true

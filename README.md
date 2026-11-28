@@ -2,7 +2,7 @@
 
 An advanced, drop-in replacement for Godot's `AudioStreamPlayer3D` that adds physically-inspired, real-time spatial audio to your 3D games.
 
-**Version 3.0.1** · Godot 4.x · by danikakes
+**Version 4.0.0** · Godot 4.x · by danikakes
 
 Feel free to donate to my [Paypal]( https://www.paypal.com/donate/?business=WK8M59YJRAYAJ&no_recurring=0&currency_code=USD) if you like what I make :)
 
@@ -20,7 +20,7 @@ My only ask is if you come up with a better solution to a shortcoming of this pl
 - **Acoustic Materials** — Physics-based surface properties (absorption, scattering, transmission) with 12 built-in presets covering brick, concrete, carpet, glass, wood, metal, acoustic foam, and more.
 - **Debug Overlay** — On-screen HUD, in-editor ray visualisation, radius wireframes, and a live A/B effect toggle.
 - **Rich Signals** — Zone transitions, occlusion events, reverb updates, air absorption changes, playback state, and diagnostic data.
-- **Reflection Navigation Agent (Experimental)** — `SpatialReflectionNavigationAgent3D` routes reflected proxy audio around corners in 3D space and integrates with `SpatialAudioPlayer3D`.
+- **Sound Around Corners** — `SpatialReflectionNavigationAgent3D` finds the corner a sound comes around and places the `SpatialAudioPlayer3D` in line with it, every frame.
 
 ---
 
@@ -66,7 +66,7 @@ The plugin adds an **"Add AcousticBody"** button to the Inspector when a `Collis
 | Node | Description |
 |---|---|
 | `SpatialAudioPlayer3D` | The main audio player. Drop-in for `AudioStreamPlayer3D`. |
-| `SpatialReflectionNavigationAgent3D` | 3D path-routing agent for reflected/proxy audio around occluders. |
+| `SpatialReflectionNavigationAgent3D` | Carries a player's sound around walls, so it comes from the corner or doorway. |
 | `AcousticBody` | Attach to collision geometry to define its acoustic surface properties. |
 | `AcousticMaterial` | Resource defining absorption, scattering, and transmission per frequency band. |
 
@@ -127,29 +127,24 @@ SpatialAudioPlayer3D.set_global_effects_disabled(true)
 
 ---
 
-## Spatial Reflection Navigation Agent (Experimental)
+## Sound Around Corners
 
-Use `SpatialReflectionNavigationAgent3D` to move a proxied `SpatialAudioPlayer3D` along a collision-aware path between a source origin and the active camera. This allows audio to route around corners instead of leaking directly through walls.
+`SpatialReflectionNavigationAgent3D` works out how sound travels around walls to reach the listener, and places a `SpatialAudioPlayer3D` so the sound comes from the corner it bends around.
 
 ### Quick Setup
 
-1. Add `SpatialReflectionNavigationAgent3D` to your scene at the source location.
-2. Add a `SpatialAudioPlayer3D` as a child of the agent (or assign it via `audio_player_node`).
-3. Enable `move_audio_player`.
-4. Select a `navigation_profile`:
-   - `OPEN_AREAS` for open spaces.
-   - `HALLWAYS` for tight interior corridors.
-   - `CUSTOM` for manual tuning.
-5. Enable debug toggles to inspect bounds/path in runtime. In editor, bounds/path preview can be shown while selected.
+1. Add `SpatialReflectionNavigationAgent3D` to your scene where the sound comes from.
+2. Add a `SpatialAudioPlayer3D` as its child.
+3. Run the scene. Turn on `debug_draw_route` to see the route.
 
 ### Notable Capabilities
 
-- 3D graph pathing (not limited to flat ground).
-- Profile-driven tuning plus custom manual controls.
-- Proxy spring-arm/backoff to keep reflected proxy away from the listener.
-- Reflection volume-loss integration with `SpatialAudioPlayer3D`.
-- Proxy-only navigation diagnostics in the `SpatialAudioPlayer3D` debug overlay.
-- Inspector warnings when no `SpatialAudioPlayer3D` is available, or when a regular `AudioStreamPlayer3D` is used.
+- Fills the open space with cells, over and under things as well as around them
+- Finds the corner every physics frame, so the sound follows you with no lag
+- Volume and air absorption fall off by the real route length
+- The sound gets quieter and darker the more it bends
+- Doors and moving walls change the route on their own
+- Route details in the `SpatialAudioPlayer3D` debug panel
 
 ---
 

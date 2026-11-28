@@ -33,6 +33,8 @@ class_name AcousticMaterial
 @export_group("Scattering")
 ## How diffusely the surface reflects sound.
 ## [code]0.0[/code] = specular reflection, [code]1.0[/code] = fully scattered.
+## Bends the bounces of room rays, so it only has an effect with
+## [member SpatialAudioPlayer3D.fibonacci_ray_reflections] above 0.
 @export_range(0.0, 1.0, 0.01) var scattering : float = 0.05
 
 @export_group("Transmission")

@@ -1,0 +1,4 @@
+# Builds the docs (mkdocs.yml at the repo root): pip install -r docs/requirements.txt && mkdocs build
+mkdocs-material==9.8.0
+mkdocs-glightbox==0.5.3
+mkdocs==1.6.1

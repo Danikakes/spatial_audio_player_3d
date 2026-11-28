@@ -1,0 +1,20 @@
+[gd_scene format=3]
+
+[node name="Row" type="HBoxContainer" unique_id=113081202]
+mouse_filter = 2
+theme_override_constants/separation = 18
+
+[node name="Key" type="Label" parent="." unique_id=824097301]
+custom_minimum_size = Vector2(76, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "Key"
+
+[node name="Value" type="Label" parent="." unique_id=404887463]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.92, 0.94, 0.97, 1)
+text = "Value"
+autowrap_mode = 3

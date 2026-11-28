@@ -34,26 +34,7 @@ func _show_button(target: Node3D) -> void:
 	if _add_acoustic_button != null:
 		return  # already visible
 
-	_add_acoustic_button = Button.new()
-	_add_acoustic_button.text = "AcousticBody"
-	_add_acoustic_button.flat = true
-	_add_acoustic_button.tooltip_text = "Add an AcousticBody child to this node"
-	_add_acoustic_button.add_theme_font_size_override("font_size", 15)
-
-	# Strip all internal padding so the button matches the toolbar height.
-	var empty_style := StyleBoxEmpty.new()
-	_add_acoustic_button.add_theme_stylebox_override("normal", empty_style)
-	_add_acoustic_button.add_theme_stylebox_override("hover", empty_style)
-	_add_acoustic_button.add_theme_stylebox_override("pressed", empty_style)
-	_add_acoustic_button.add_theme_stylebox_override("focus", empty_style)
-	_add_acoustic_button.add_theme_constant_override("h_separation", 4)
-
-	# Scale the icon down to 16×16 so it doesn't inflate the toolbar.
-	var src_tex : Texture2D = preload("images/acoustic_body.svg")
-	var img := src_tex.get_image()
-	img.resize(16, 16, Image.INTERPOLATE_LANCZOS)
-	_add_acoustic_button.icon = ImageTexture.create_from_image(img)
-
+	_add_acoustic_button = preload("editor/acoustic_body_button.tscn").instantiate()
 	_add_acoustic_button.pressed.connect(_on_add_acoustic_pressed.bind(target))
 
 	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _add_acoustic_button)

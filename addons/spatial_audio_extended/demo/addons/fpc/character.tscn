@@ -1,10 +1,10 @@
 [gd_scene format=3 uid="uid://cc1m2a1obsyn4"]
 
-[ext_resource type="Script" uid="uid://dryjfa4g2sq1x" path="res://addons/spatial_audio_extended/demo/addons/fpc/character.gd" id="1_0t4e8"]
-[ext_resource type="Script" uid="uid://dstvr4bo0tr3k" path="res://addons/spatial_audio_extended/demo/addons/fpc/EditorModule.gd" id="3_v3ckk"]
-[ext_resource type="Script" uid="uid://oau472whit0c" path="res://addons/spatial_audio_extended/demo/addons/fpc/debug.gd" id="3_x1wcc"]
-[ext_resource type="AudioStream" uid="uid://d2r7yh65wd1sg" path="res://addons/spatial_audio_extended/demo/sounds/step2.wav" id="5_vnnjw"]
-[ext_resource type="Script" uid="uid://cwwvs8e51jhep" path="res://addons/spatial_audio_extended/spatial_audio_player_3d.gd" id="7_v06ui"]
+[ext_resource type="Script" uid="uid://ca6dpkktqqg1a" path="res://addons/spatial_audio_extended/demo/addons/fpc/character.gd" id="1_0t4e8"]
+[ext_resource type="Script" uid="uid://bl5crbc5kpe1e" path="res://addons/spatial_audio_extended/demo/addons/fpc/EditorModule.gd" id="3_v3ckk"]
+[ext_resource type="Script" uid="uid://cm31vrqynuopr" path="res://addons/spatial_audio_extended/demo/addons/fpc/debug.gd" id="3_x1wcc"]
+[ext_resource type="AudioStream" uid="uid://mni4v0k15kpv" path="res://addons/spatial_audio_extended/demo/sounds/step2.wav" id="5_vnnjw"]
+[ext_resource type="Script" uid="uid://xtfylugh6sey" path="res://addons/spatial_audio_extended/spatial_audio_player_3d.gd" id="7_v06ui"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_uy03j"]
 

@@ -1,0 +1,192 @@
+[gd_scene format=3]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_2rb8b"]
+content_margin_left = 16.0
+content_margin_top = 12.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+bg_color = Color(0.06, 0.07, 0.09, 0.93)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 1, 1, 0.07)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bocdn"]
+bg_color = Color(1, 1, 1, 0.08)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_kou6d"]
+resource_local_to_scene = true
+bg_color = Color(0.3, 0.8, 1, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[node name="DebugPanel" type="PanelContainer" unique_id=1555739846]
+custom_minimum_size = Vector2(360, 0)
+size_flags_horizontal = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_2rb8b")
+
+[node name="Column" type="VBoxContainer" parent="." unique_id=1616253310]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="AccentBar" type="ColorRect" parent="Column" unique_id=2126370553]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 3)
+layout_mode = 2
+size_flags_horizontal = 0
+mouse_filter = 2
+color = Color(0.3, 0.8, 1, 1)
+
+[node name="Header" type="HBoxContainer" parent="Column" unique_id=514986362]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Column/Header" unique_id=481801560]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+text = "Sound"
+text_overrun_behavior = 3
+
+[node name="DetailsButton" type="Button" parent="Column/Header" unique_id=1879407289]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 12
+text = "More  F3"
+flat = true
+
+[node name="Status" type="Label" parent="Column" unique_id=150486087]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "Playing   Indoor"
+
+[node name="Summary" type="VBoxContainer" parent="Column" unique_id=382193601]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="LevelBar" type="ProgressBar" parent="Column" unique_id=2016010921]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 6)
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_bocdn")
+theme_override_styles/fill = SubResource("StyleBoxFlat_kou6d")
+max_value = 1.0
+value = 0.5
+show_percentage = false
+
+[node name="Details" type="VBoxContainer" parent="Column" unique_id=1325542499]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="SoundHead" type="Label" parent="Column/Details" unique_id=947802143]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "SOUND"
+vertical_alignment = 2
+
+[node name="SoundRows" type="VBoxContainer" parent="Column/Details" unique_id=1738958736]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="WallsHead" type="Label" parent="Column/Details" unique_id=1170345923]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "WALLS"
+vertical_alignment = 2
+
+[node name="WallsRows" type="VBoxContainer" parent="Column/Details" unique_id=1145285350]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="RoomHead" type="Label" parent="Column/Details" unique_id=426926835]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "ROOM"
+vertical_alignment = 2
+
+[node name="RoomRows" type="VBoxContainer" parent="Column/Details" unique_id=482054244]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="RouteHead" type="Label" parent="Column/Details" unique_id=2070236435]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "ROUTE"
+vertical_alignment = 2
+
+[node name="RouteRows" type="VBoxContainer" parent="Column/Details" unique_id=1126708825]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="RaysToggle" type="Button" parent="Column/Details" unique_id=1682500353]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 11
+text = "▸  RAYS"
+flat = true
+alignment = 0
+
+[node name="RaysScroll" type="ScrollContainer" parent="Column/Details" unique_id=1812564532]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="RaysList" type="RichTextLabel" parent="Column/Details/RaysScroll" unique_id=854743624]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/normal_font_size = 12
+theme_override_colors/default_color = Color(0.92, 0.94, 0.97, 1)
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="Hint" type="Label" parent="Column" unique_id=1567328116]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.55, 0.6, 0.68, 1)
+text = "F1 effects   F2 shapes"
+autowrap_mode = 3

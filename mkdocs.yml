@@ -1,0 +1,100 @@
+# Documentation site for Spatial Audio Extended. The pages live under docs/wiki/.
+site_name: Spatial Audio Extended
+site_description: Reverb, wall occlusion and distance falloff for 3D sound in Godot 4, worked out from your level's geometry.
+site_url: https://spatial-audio-extended.danikakes.dev/
+copyright: >-
+  Copyright &copy; 2026 Danikakes. Spatial Audio Extended is released under the MIT Licence
+  (<a href="/reference/license/">Licence and trademarks</a>).
+  Godot is a trademark of the Godot Foundation. Spatial Audio Extended is not affiliated with or endorsed by the
+  Godot Foundation.
+
+docs_dir: docs/wiki
+site_dir: build/site # keep build/ out of git and out of any release zip
+
+theme:
+  name: material
+  custom_dir: docs/overrides # adds "More plugins" to the header
+  logo: assets/logo.svg      # white, on the gradient header
+  favicon: assets/favicon.svg
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+  palette:
+    # Dark by default. The toggle switches to light and remembers the choice.
+    - scheme: slate
+      primary: custom # lavender, in stylesheets/danikakes.css
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+
+plugins:
+  - search
+  # Click a screenshot to see it large: zoom, and arrows or swipe through the page's images.
+  - glightbox:
+      touchNavigation: true
+      loop: false
+      effect: zoom
+      zoomable: true
+      draggable: true
+      auto_caption: true # the image's alt text
+
+extra_css:
+  - stylesheets/danikakes.css # the Danikakes design language, shared with danikakes.dev
+  - stylesheets/extra.css     # styles only this plugin needs
+
+extra:
+  social:
+    - icon: material/home
+      link: https://danikakes.dev/
+      name: More plugins at danikakes.dev
+    - icon: material/storefront
+      link: https://www.fab.com/sellers/Danikakes
+      name: Danikakes on Fab
+    - icon: fontawesome/brands/discord
+      link: https://discord.gg/vKyVXppN75
+      name: Discord
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.keys
+
+nav:
+  - Home: index.md
+  - Demo: demo.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Your first steps: getting-started/first-steps.md
+  - Guides:
+      - Surfaces and materials: guides/surfaces.md
+      - Material presets: guides/material-presets.md
+      - Sound around corners: guides/sound-around-corners.md
+      - Debug tools: guides/debug-tools.md
+      - Tips and recipes: guides/tips-and-recipes.md
+  - Reference:
+      - SpatialAudioPlayer3D: reference/spatial-audio-player-3d.md
+      - AcousticBody: reference/acoustic-body.md
+      - AcousticMaterial: reference/acoustic-material.md
+      - SpatialReflectionNavigationAgent3D: reference/navigation-agent.md
+      - Signals: reference/signals.md
+      - Troubleshooting: reference/troubleshooting.md
+      - Licence and trademarks: reference/license.md
+  - About:
+      - About Spatial Audio Extended: about.md
+      - Changelog: changelog.md
