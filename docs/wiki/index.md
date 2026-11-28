@@ -7,7 +7,7 @@ the room, finds the walls between the sound and the camera, and drives its own r
 it finds. Tag your walls with materials like concrete, carpet or glass and each surface sounds different. It runs
 in Godot 4, in the editor and in game, and it's free under the MIT Licence.
 
-[Get it on GitHub](https://github.com/Danikakes/spatial_audio_player_3d){ .md-button .md-button--primary } [Godot Asset Library](https://godotengine.org/asset-library/asset?filter=Spatial%20Audio%20Extended){ .md-button } [More plugins](https://danikakes.dev/){ .md-button }
+[Get it on itch.io](https://danikakes.itch.io/godot-spatial-audio-player-3d){ .md-button .md-button--primary } [GitHub](https://github.com/Danikakes/spatial_audio_player_3d){ .md-button } [Godot Asset Library](https://godotengine.org/asset-library/asset?filter=Spatial%20Audio%20Extended){ .md-button } [More plugins](https://danikakes.dev/){ .md-button }
 
 ![The atrium of the Sound Lab demo, where four speakers play one song](assets/screenshots/atrium.webp){ loading=lazy }
 

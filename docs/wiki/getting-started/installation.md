@@ -5,6 +5,12 @@
 - Godot 4.3 or newer.
 - Any renderer: Forward+, Mobile or Compatibility.
 
+## From itch.io
+
+1. Download Spatial Audio Extended from [itch.io](https://danikakes.itch.io/godot-spatial-audio-player-3d). It's free, and you can add a tip if you like.
+2. Unzip it and copy the `addons/spatial_audio_extended/` folder into your project's `addons/` folder.
+3. Open **Project > Project Settings > Plugins** and enable **Spatial Audio Extended**.
+
 ## From the Godot Asset Library
 
 1. In Godot, open the **AssetLib** tab at the top of the editor.

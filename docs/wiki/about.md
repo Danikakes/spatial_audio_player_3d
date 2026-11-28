@@ -13,6 +13,7 @@ It's free and open source under the MIT licence. If you find a better way to do 
 
 ## Support it
 
-The plugin is free. If it helped your game, you can [donate on PayPal](https://www.paypal.com/donate/?business=WK8M59YJRAYAJ&no_recurring=0&currency_code=USD).
+The plugin is free. If it helped your game, you can add a tip when you download it on [itch.io](https://danikakes.itch.io/godot-spatial-audio-player-3d): pay
+what you like, or nothing at all.
 
 Made by Danikakes. More plugins at [danikakes.dev](https://danikakes.dev/).

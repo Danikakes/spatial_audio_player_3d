@@ -57,6 +57,9 @@ extra:
     - icon: material/home
       link: https://danikakes.dev/
       name: More plugins at danikakes.dev
+    - icon: fontawesome/brands/itch-io
+      link: https://danikakes.itch.io/godot-spatial-audio-player-3d
+      name: Spatial Audio Extended on itch.io
     - icon: material/storefront
       link: https://www.fab.com/sellers/Danikakes
       name: Danikakes on Fab

@@ -4,7 +4,7 @@ An advanced, drop-in replacement for Godot's `AudioStreamPlayer3D` that adds phy
 
 **Version 4.0.0** · Godot 4.x · by danikakes
 
-Feel free to donate to my [Paypal]( https://www.paypal.com/donate/?business=WK8M59YJRAYAJ&no_recurring=0&currency_code=USD) if you like what I make :)
+It's free, but if you like what I make you can add a tip when you download it on [itch.io](https://danikakes.itch.io/godot-spatial-audio-player-3d) :)
 
 Licensed under MIT so feel free to use it however you like. 
 
@@ -26,6 +26,12 @@ My only ask is if you come up with a better solution to a shortcoming of this pl
 
 ## Installation
 
+**From itch.io:**
+
+1. Download it from [itch.io](https://danikakes.itch.io/godot-spatial-audio-player-3d). It's free, and you can add a tip if you like.
+2. Copy the `addons/spatial_audio_extended/` folder into your project's `addons/` directory.
+3. Go to **Project → Project Settings → Plugins** and enable **Spatial Audio Extended**.
+
 **From the Godot Asset Library:**
 
 1. Open your project and go to the **AssetLib** tab.
@@ -34,7 +40,7 @@ My only ask is if you come up with a better solution to a shortcoming of this pl
 
 **Manual:**
 
-1. Copy the `addons/danikakes.spatial_audio/` folder into your project's `addons/` directory.
+1. Copy the `addons/spatial_audio_extended/` folder into your project's `addons/` directory.
 2. Enable the plugin in **Project → Project Settings → Plugins**.
 
 ---
@@ -152,18 +158,22 @@ SpatialAudioPlayer3D.set_global_effects_disabled(true)
 
 ## Documentation
 
-Full documentation is available in the [Wiki](../../wiki):
+Full documentation is at [spatial-audio-extended.danikakes.dev](https://spatial-audio-extended.danikakes.dev/), and you can [play the demo](https://spatial-audio-extended.danikakes.dev/demo/) in your browser:
 
-- [Installation](../../wiki/Installation)
-- [Getting Started](../../wiki/Getting-Started)
-- [SpatialAudioPlayer3D Reference](../../wiki/SpatialAudioPlayer3D-Reference)
-- [SpatialReflectionNavigationAgent3D Reference](../../wiki/SpatialReflectionNavigationAgent3D-Reference)
-- [AcousticBody Reference](../../wiki/AcousticBody-Reference)
-- [AcousticMaterial Reference](../../wiki/AcousticMaterial-Reference)
-- [Material Presets](../../wiki/Material-Presets)
-- [Signals Reference](../../wiki/Signals-Reference)
-- [Debug Tools](../../wiki/Debug-Tools)
-- [Tips & Recipes](../../wiki/Tips-and-Recipes)
+- [Installation](https://spatial-audio-extended.danikakes.dev/getting-started/installation/)
+- [Your first steps](https://spatial-audio-extended.danikakes.dev/getting-started/first-steps/)
+- [Surfaces and materials](https://spatial-audio-extended.danikakes.dev/guides/surfaces/)
+- [Material presets](https://spatial-audio-extended.danikakes.dev/guides/material-presets/)
+- [Sound around corners](https://spatial-audio-extended.danikakes.dev/guides/sound-around-corners/)
+- [Debug tools](https://spatial-audio-extended.danikakes.dev/guides/debug-tools/)
+- [Tips and recipes](https://spatial-audio-extended.danikakes.dev/guides/tips-and-recipes/)
+- [SpatialAudioPlayer3D reference](https://spatial-audio-extended.danikakes.dev/reference/spatial-audio-player-3d/)
+- [AcousticBody reference](https://spatial-audio-extended.danikakes.dev/reference/acoustic-body/)
+- [AcousticMaterial reference](https://spatial-audio-extended.danikakes.dev/reference/acoustic-material/)
+- [SpatialReflectionNavigationAgent3D reference](https://spatial-audio-extended.danikakes.dev/reference/navigation-agent/)
+- [AudioPathArea3D reference](https://spatial-audio-extended.danikakes.dev/reference/audio-path-area-3d/)
+- [Signals reference](https://spatial-audio-extended.danikakes.dev/reference/signals/)
+- [Troubleshooting](https://spatial-audio-extended.danikakes.dev/reference/troubleshooting/)
 
 ---
 
