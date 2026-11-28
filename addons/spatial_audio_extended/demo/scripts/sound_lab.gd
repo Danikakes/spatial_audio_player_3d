@@ -13,8 +13,9 @@ var _debug_panel := false
 var _debug_shapes := false
 var _debug_route := false
 var _debug_cells := false
-## The player whose debug panel Tab shows.
-var _panel_player: SpatialAudioPlayer3D
+## Every player in the lab. Tab shows a debug panel for each one you can hear.
+var _players: Array[SpatialAudioPlayer3D] = []
+var _panel_left := 0.0
 var _target: Node
 
 
@@ -26,6 +27,8 @@ func _ready() -> void:
 	for t in find_children("*", "Node3D", true, false):
 		if t.has_signal("fired"):
 			t.fired.connect(_on_fired)
+		if t is SpatialAudioPlayer3D:
+			_players.append(t)
 
 
 func _current_zone() -> Area3D:
@@ -49,19 +52,17 @@ func _on_zone_exited(zone: Area3D) -> void:
 func _switch(old: Area3D, new: Area3D) -> void:
 	if old != null:
 		_apply_shapes(old, false, false, false)
-	_set_panel_player(new.get_focus() if new != null else null)
 	if new != null:
 		_apply_shapes(new, _debug_shapes, _debug_route, _debug_cells)
 	_hud.show_zone(new)
 
 
-## Moves the debug panel to another player. Only one shows at a time.
-func _set_panel_player(player: SpatialAudioPlayer3D) -> void:
-	if _panel_player != null and is_instance_valid(_panel_player) and _panel_player != player:
-		_panel_player.display_debug_info = false
-	_panel_player = player
-	if player != null:
-		player.display_debug_info = _debug_panel
+## Shows a panel for every player that's playing. Each one hides its own
+## panel when you're out of its range.
+func _sync_panels() -> void:
+	for p in _players:
+		if is_instance_valid(p):
+			p.display_debug_info = _debug_panel and p.playing
 
 
 func _apply_shapes(zone: Area3D, shapes: bool, route: bool, cells: bool) -> void:
@@ -76,7 +77,6 @@ func _apply_shapes(zone: Area3D, shapes: bool, route: bool, cells: bool) -> void
 
 func _on_fired(player: SpatialAudioPlayer3D) -> void:
 	_hud.set_focus(player)
-	_set_panel_player(player)
 
 
 ## A click locks the mouse again, after Esc or when the page starts.
@@ -112,7 +112,7 @@ func _input(event: InputEvent) -> void:
 				_apply_shapes(zone, _debug_shapes, _debug_route, _debug_cells)
 		KEY_TAB:
 			_debug_panel = not _debug_panel
-			_set_panel_player(_panel_player)
+			_sync_panels()
 		KEY_E:
 			if _target != null and is_instance_valid(_target):
 				_target.interact()
@@ -124,6 +124,13 @@ func _input(event: InputEvent) -> void:
 			else:
 				return
 	get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	_panel_left -= delta
+	if _panel_left <= 0.0:
+		_panel_left = 0.2
+		_sync_panels()
 
 
 func _physics_process(_delta: float) -> void:

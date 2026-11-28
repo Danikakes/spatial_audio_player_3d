@@ -9,7 +9,7 @@ in Godot 4, in the editor and in game, and it's free under the MIT Licence.
 
 [Get it on GitHub](https://github.com/Danikakes/spatial_audio_player_3d){ .md-button .md-button--primary } [Godot Asset Library](https://godotengine.org/asset-library/asset?filter=Spatial%20Audio%20Extended){ .md-button } [More plugins](https://danikakes.dev/){ .md-button }
 
-<!-- A screenshot or short clip here: put it in docs/wiki/assets/ and add alt text, which becomes its caption. -->
+![The atrium of the Sound Lab demo, where four speakers play one song](assets/screenshots/atrium.webp){ loading=lazy }
 
 <div class="grid cards" markdown>
 

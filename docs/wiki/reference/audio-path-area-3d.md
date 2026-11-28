@@ -30,6 +30,8 @@ fill stops at the shape's edge, and spends no time on open ground or rooms the s
 Only the shapes are used. A new `AudioPathArea3D` has monitoring off and sits on no physics layers, so it doesn't
 trigger anything else in your game.
 
+![The maze in the Sound Lab demo: an AudioPathArea3D keeps the fill inside its walls](../assets/screenshots/maze-path-area.webp){ loading=lazy }
+
 ## Shapes
 
 | Shape | Used |

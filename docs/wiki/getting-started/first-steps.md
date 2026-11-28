@@ -59,6 +59,8 @@ orange one, so you can size them by eye.
 The rays only see collision shapes, so your walls and floors need a `StaticBody3D` with a `CollisionShape3D`, or a
 CSG shape with **Use Collision** turned on.
 
+![Room rays filling the concrete hall in the Sound Lab demo](../assets/screenshots/concrete-hall-rays.webp){ loading=lazy }
+
 ## 4. Give your walls materials
 
 Every surface sounds the same until you tell the plugin what it's made of:

@@ -2045,6 +2045,8 @@ func _setup_debug_overlay() -> void:
 
 	_debug_panel = _DBG_PANEL_SCENE.instantiate()
 	_debug_panel.name = "DebugPanel_%s" % name
+	# The overlay sorts the panels by how close their source is.
+	_debug_panel.set_meta(&"source", self)
 	_debug_accent_bar = _debug_panel.get_node("%AccentBar")
 	_debug_title = _debug_panel.get_node("%Title")
 	_debug_details_btn = _debug_panel.get_node("%DetailsButton")
@@ -2364,6 +2366,13 @@ func _update_debug_connector_line() -> void:
 	# Anchor on the panel's right edge, level with the title.
 	var panel_rect := _debug_panel.get_global_rect()
 	var panel_anchor := Vector2(panel_rect.end.x, panel_rect.position.y + 24.0)
+	# No line for a panel scrolled out of the list.
+	var scroll := _debug_panel.get_parent().get_parent() as Control
+	if scroll != null:
+		var view := scroll.get_global_rect()
+		if panel_anchor.y < view.position.y or panel_anchor.y > view.end.y:
+			_debug_connector_line.visible = false
+			return
 	_debug_connector_line.clear_points()
 	_debug_connector_line.add_point(panel_anchor)
 	_debug_connector_line.add_point(screen_pos)

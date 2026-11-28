@@ -3,6 +3,8 @@
 Tell the plugin what each surface is made of, and reverb and occlusion react to it. Carpet soaks up echoes,
 tiles make them ring, glass lets sound through and acoustic foam blocks it completely.
 
+![Booths of glass, wood, brick, concrete and acoustic foam in the Sound Lab demo](../assets/screenshots/material-booths.webp){ loading=lazy }
+
 ## How it works
 
 Two pieces work together:
@@ -98,6 +100,8 @@ Every value is explained in the [AcousticMaterial reference](../reference/acoust
 
 Turn on `total_absorption` to make a surface block sound completely. A sound behind it fades to silence, and
 rooms lined with it lose almost all their reverb. The `acoustic_foam` preset has it on.
+
+![A studio lined with acoustic foam, with no reverb and nothing heard through its walls](../assets/screenshots/foam-studio.webp){ loading=lazy }
 
 `total_absorption_transition_speed` sets how fast the sound fades out and back in as the surface comes between
 you and the source. Lower is smoother.

@@ -3,6 +3,8 @@
 Carries a `SpatialAudioPlayer3D`'s sound around walls, so you hear it from the doorway or corner it would really
 reach you through. See [Sound around corners](../guides/sound-around-corners.md) for setup.
 
+![The Around the Corner room in the Sound Lab demo, seen from above](../assets/screenshots/around-the-corner.webp){ loading=lazy }
+
 **Inherits:** `Node3D`<br>
 **Script:** `addons/spatial_audio_extended/spatial_reflection_navigation_agent_3d.gd`
 

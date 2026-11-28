@@ -45,3 +45,20 @@
   gap: 0.6rem;
   margin-top: 0.8rem;
 }
+
+/* The atrium photo behind the start button, darkened so the button stands out. */
+.sae-demo__start--poster {
+  background:
+    linear-gradient(rgba(24, 22, 27, 0.55), rgba(24, 22, 27, 0.55)),
+    url("../assets/screenshots/demo-atrium.webp") center / cover;
+}
+
+.md-typeset .sae-demo__start--poster p {
+  color: #fff;
+  opacity: 0.85;
+}
+
+/* Screenshots: rounded like the cards. */
+.md-typeset img[src*="assets/screenshots/"] {
+  border-radius: var(--card-radius);
+}

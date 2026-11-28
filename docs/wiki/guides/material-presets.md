@@ -27,6 +27,8 @@ Twelve ready-made materials, with values taken from published acoustic measureme
 - **Metal:** passes far more bass than most materials, so low sounds rumble through metal walls.
 - **Acoustic foam:** blocks sound completely and kills reverb.
 
+![A speaker in a glass booth: it sounds brighter through glass than through brick](../assets/screenshots/glass-booth.webp){ loading=lazy }
+
 ## Values
 
 Absorption is the share of sound soaked up when it bounces off the surface. Transmission is the share that gets

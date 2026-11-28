@@ -27,10 +27,16 @@ Turn these on in the player's **Debug** group:
 | `debug_draw_playing_state` | A small sphere on the source: green when playing, yellow while a delayed sound is on its way, red when stopped |
 | `display_debug_info` | The debug panel |
 
+![Room rays and the debug panel in game, in the concrete hall](../assets/screenshots/rays-in-game.webp){ loading=lazy }
+
 ## The debug panel
 
 With `display_debug_info` on, a panel shows in the top left while you're in range of the sound, playing or not. It
-updates ten times a second and goes away as soon as you turn `display_debug_info` off. It opens in a short view:
+updates ten times a second and goes away as soon as you turn `display_debug_info` off.
+
+![Debug panels for every speaker in the atrium](../assets/screenshots/debug-panel.webp){ loading=lazy }
+
+It opens in a short view:
 
 | Line | Shows |
 |---|---|

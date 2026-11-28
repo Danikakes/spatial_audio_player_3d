@@ -12,7 +12,7 @@ cannon shots that arrive late. Put on headphones, press start, then click the ga
 
 <div class="sae-demo" id="sae-demo">
   <iframe id="sae-demo-frame" title="Sound Lab demo" allow="cross-origin-isolated; fullscreen; autoplay" hidden></iframe>
-  <div class="sae-demo__start" id="sae-demo-start">
+  <div class="sae-demo__start sae-demo__start--poster" id="sae-demo-start">
     <button class="md-button md-button--primary" type="button" id="sae-demo-play">Start the demo</button>
     <p>Downloads about 70 MB</p>
   </div>

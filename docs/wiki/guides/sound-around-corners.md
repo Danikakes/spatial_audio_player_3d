@@ -4,6 +4,8 @@ Without help, a sound behind a corner comes straight through the wall, muffled. 
 from the doorway. `SpatialReflectionNavigationAgent3D` works out how sound travels around walls to reach you, and
 places the audio player so the sound comes from the corner it bends around.
 
+![The maze in the Sound Lab demo, where music finds its way around every corner](../assets/screenshots/maze.webp){ loading=lazy }
+
 ## Set it up
 
 1. Add a **SpatialReflectionNavigationAgent3D** where the sound comes from.
@@ -38,6 +40,8 @@ there's no route. `debug_draw_cells` shows every cell the fill reached, and a ri
 
 With the player's `display_debug_info` on, ++f4++ draws or hides the route and ++f5++ the cells, so you can check
 them while you play.
+
+![The cells the agent filled, drawn down a corridor with debug_draw_cells](../assets/screenshots/route-cells.webp){ loading=lazy }
 
 Turn on `display_debug_info` on the player for its debug panel. It shows the route in its short view, and the full
 route details under **More** (++f3++). See [Debug tools](debug-tools.md).
