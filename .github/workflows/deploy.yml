@@ -70,6 +70,13 @@ jobs:
           mv tpl/templates/* "$dest"
           rm -rf godot.zip templates.tpz tpl
 
+      # The web demo's music isn't in the repo or the plugin zip. It's kept in the demo bucket.
+      - name: Get the web demo music
+        run: |
+          mkdir -p demo_extras
+          npx --yes wrangler@4 r2 object get spatialaudioextended-demo/extras/corner_music.ogg \
+            --file demo_extras/corner_music.ogg --remote
+
       - name: Export the Sound Lab for the web
         run: |
           ~/godot/godot --headless --path . --import

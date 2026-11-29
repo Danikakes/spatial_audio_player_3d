@@ -6,6 +6,10 @@ extends Node3D
 @export var interact_distance := 3.5
 ## Layers the E ray can hit: the world (doors) and the buttons.
 @export_flags_3d_physics var interact_mask := 1 | 8
+## Music only the web demo has. When this file is in the project, the
+## players below play it instead of their own stream.
+@export_file("*.ogg") var web_music := "res://demo_extras/corner_music.ogg"
+@export var web_music_players: Array[NodePath] = []
 
 var _hud: CanvasLayer
 var _zones: Array[Area3D] = []
@@ -21,6 +25,10 @@ var _target: Node
 
 func _ready() -> void:
 	_hud = get_node(hud) as CanvasLayer
+	if ResourceLoader.exists(web_music):
+		var music := load(web_music) as AudioStream
+		for path in web_music_players:
+			(get_node(path) as AudioStreamPlayer3D).stream = music
 	for z in get_tree().get_nodes_in_group(&"demo_zone"):
 		z.zone_entered.connect(_on_zone_entered)
 		z.zone_exited.connect(_on_zone_exited)

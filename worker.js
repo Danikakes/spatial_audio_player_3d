@@ -24,6 +24,10 @@ function isolate(headers) {
 async function serveGame(request, env, path) {
   let key = decodeURIComponent(path.slice(GAME.length));
   if (key === "" || key.endsWith("/")) key += "index.html";
+  // The export sits at the top of the bucket. Anything in a folder is only for the deploy, not for download.
+  if (key.includes("/")) {
+    return new Response("Not found", { status: 404 });
+  }
   const object = await env.DEMO.get(key);
   if (object === null) {
     return new Response("Not found", { status: 404 });

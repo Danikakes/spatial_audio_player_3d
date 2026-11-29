@@ -3706,6 +3706,7 @@ corner_radius_bottom_left = 10
 [node name="SoundLab" type="Node3D" unique_id=207481016]
 script = ExtResource("1_ny3y3")
 hud = NodePath("HUD")
+web_music_players = Array[NodePath]([NodePath("Level/CornerWing/PathAgent/Audio"), NodePath("Level/CornerWing/Maze/MazeAgent/Audio")])
 
 [node name="Environment" type="WorldEnvironment" parent="." unique_id=1443088420]
 environment = SubResource("Environment_uagqk")
