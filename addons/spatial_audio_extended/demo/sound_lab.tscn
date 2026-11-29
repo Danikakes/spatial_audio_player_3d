@@ -10796,7 +10796,7 @@ bend_loss_db = 1.0
 bend_lowpass_hz = 14000.0
 
 [node name="Audio" type="AudioStreamPlayer3D" parent="Level/CornerWing/Maze/MazeAgent" unique_id=1490701756]
-stream = ExtResource("12_avvm8")
+stream = ExtResource("10_xp3rj")
 volume_db = 2.0
 script = ExtResource("9_53w1i")
 ray_distribution = 1
