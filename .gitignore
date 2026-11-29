@@ -6,9 +6,6 @@
 *.tmp
 .vscode/*
 
-# Web demo music, downloaded from the demo bucket when the demo is exported
-/demo_extras/
-
 # Docs build output
 build/
 
