@@ -34,6 +34,7 @@
 [ext_resource type="Script" path="res://addons/spatial_audio_extended/demo/scripts/demo_hud.gd" id="30_f3csf"]
 [ext_resource type="Script" path="res://addons/spatial_audio_extended/demo/scripts/demo_curve_graph.gd" id="31_vwv66"]
 [ext_resource type="Script" path="res://addons/spatial_audio_extended/demo/scripts/demo_fall_reset.gd" id="40_fallreset"]
+[ext_resource type="Script" path="res://addons/spatial_audio_extended/demo/scripts/demo_teleport.gd" id="41_teleport"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_x3pby"]
 sky_top_color = Color(0.22, 0.36, 0.6, 1)
@@ -3394,6 +3395,12 @@ albedo_color = Color(1, 0.45, 0.1, 0)
 [sub_resource type="SphereMesh" id="SphereMesh_w6idh"]
 radius = 0.6
 height = 1.2
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_mazeexit"]
+albedo_color = Color(0.35, 1, 0.55, 1)
+emission_enabled = true
+emission = Color(0.35, 1, 0.55, 1)
+emission_energy_multiplier = 1.5
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bq4u5"]
 albedo_color = Color(1, 0.35, 0.3, 1)
@@ -10871,6 +10878,50 @@ light_energy = 1.2
 omni_range = 4.0
 omni_attenuation = 0.8
 
+[node name="ExitPedestal" type="StaticBody3D" parent="Level/CornerWing/Maze" unique_id=695425565]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -58.35, 0.5, 12.3)
+collision_layer = 4
+collision_mask = 0
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/CornerWing/Maze/ExitPedestal" unique_id=2035525363]
+material_override = SubResource("StandardMaterial3D_m8rcq")
+mesh = SubResource("BoxMesh_qjx0u")
+
+[node name="Shape" type="CollisionShape3D" parent="Level/CornerWing/Maze/ExitPedestal" unique_id=323946140]
+shape = SubResource("BoxShape3D_xudja")
+
+[node name="ExitButton" type="StaticBody3D" parent="Level/CornerWing/Maze" unique_id=847877000]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -58.35, 1.03, 12.3)
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("41_teleport")
+player = NodePath("../../../../Player")
+target = NodePath("../EntranceMarker")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/CornerWing/Maze/ExitButton" unique_id=1397871145]
+material_override = SubResource("StandardMaterial3D_mazeexit")
+mesh = SubResource("CylinderMesh_7idx6")
+
+[node name="Shape" type="CollisionShape3D" parent="Level/CornerWing/Maze/ExitButton" unique_id=103694313]
+shape = SubResource("CylinderShape3D_c8w75")
+
+[node name="Bezel" type="MeshInstance3D" parent="Level/CornerWing/Maze/ExitButton" unique_id=155555738]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.025, 0)
+material_override = SubResource("StandardMaterial3D_qo46n")
+mesh = SubResource("CylinderMesh_3kidp")
+
+[node name="ExitSign" type="Label3D" parent="Level/CornerWing/Maze" unique_id=1763673107]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -58.35, 1.3, 12.3)
+billboard = 2
+double_sided = false
+outline_modulate = Color(0, 0, 0, 0.6)
+text = "Back to the
+entrance"
+font_size = 24
+
+[node name="EntranceMarker" type="Marker3D" parent="Level/CornerWing/Maze" unique_id=1150797846]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -27.5, 0.05, 8.5)
+
 [node name="Crate" type="StaticBody3D" parent="Level/CornerWing" unique_id=699955787]
 transform = Transform3D(0.9781476, 0, 0.2079117, 0, 1, 0, -0.2079117, 0, 0.9781476, -28.4, 0.45, 16.9)
 collision_layer = 4
@@ -11635,8 +11686,8 @@ collision_layer = 0
 collision_mask = 2
 script = ExtResource("27_u43qg")
 title = "The Maze"
-description = "A guitar plays at the far end of the maze. A path agent finds the way through the corridors and moves the sound along it, so you can follow your ears to it. The ceiling keeps the sound from going over the walls."
-tips = PackedStringArray("Follow the guitar to find the speaker", "Every turn makes it a little quieter and darker", "F4 draws the route, F5 the cells it filled")
+description = "Drums play at the far end of the maze. A path agent finds the way through the corridors and moves the sound along it, so you can follow your ears to it. The ceiling keeps the sound from going over the walls."
+tips = PackedStringArray("Follow the drums to find the speaker", "Every turn makes it a little quieter and darker", "The green button there takes you back out", "F4 draws the route, F5 the cells it filled")
 accent = Color(0.75, 0.45, 1, 1)
 players = Array[NodePath]([NodePath("../../Level/CornerWing/Maze/MazeAgent/Audio")])
 focus_player = NodePath("../../Level/CornerWing/Maze/MazeAgent/Audio")
