@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="spatial audio player 3d"
-run/main_scene="uid://bn02xr8qeajvw"
+run/main_scene="res://addons/spatial_audio_extended/demo/sound_lab.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [audio]
