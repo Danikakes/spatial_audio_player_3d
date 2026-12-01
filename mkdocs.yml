@@ -37,6 +37,10 @@ theme:
         icon: material/weather-night
         name: Dark mode
 
+# Share links for each release, with a preview card for Discord and other sites: /changelog/<version>/
+hooks:
+  - docs/hooks/changelog_share.py
+
 plugins:
   - search
   # Click a screenshot to see it large: zoom, and arrows or swipe through the page's images.
