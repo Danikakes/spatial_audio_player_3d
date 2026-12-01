@@ -3,7 +3,8 @@
 A link like /changelog/#12 shows the same preview everywhere, because Discord, Slack and other sites never see the
 part after #. So after each build this writes a page per release at /changelog/<version>/ (for example
 /changelog/1.2/) with that release's title, its first few changes and a preview card image. Anyone who opens the
-link is sent straight on to the release on the changelog page.
+link is sent straight on to the release on the changelog page. Each release heading on the changelog page also gets
+a small "Copy link" button that copies its share link.
 
 Share links look like https://plugin.danikakes.dev/changelog/1.2/
 """
@@ -328,11 +329,80 @@ def _page(plugin: str, release: dict, share_url: str, image_url: str) -> str:
 """
 
 
+# ---- The "Copy link" buttons on the changelog page --------------------------------------------------------------
+
+LINK_ICON = ('<svg class="link" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7'
+             'c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 '
+             '3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>')
+CHECK_ICON = ('<svg class="check" viewBox="0 0 24 24" aria-hidden="true">'
+              '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>')
+
+BUTTON_CSS = """
+.md-typeset h2 .changelog-share {
+  display: inline-flex; align-items: center; gap: .35em; margin-left: .8em; padding: .25em .75em;
+  vertical-align: middle; font: inherit; font-size: .6rem; font-weight: 500; letter-spacing: normal; line-height: 1.4;
+  color: var(--md-default-fg-color--light); background: var(--md-default-fg-color--lightest);
+  border: 0; border-radius: 1em; cursor: pointer; transition: color .25s, background-color .25s;
+}
+.md-typeset h2 .changelog-share:hover,
+.md-typeset h2 .changelog-share:focus-visible { color: var(--md-default-fg-color); background: var(--md-default-fg-color--lighter); }
+.md-typeset h2 .changelog-share svg { width: 1.15em; height: 1.15em; fill: currentColor; }
+.md-typeset h2 .changelog-share .check,
+.md-typeset h2 .changelog-share.copied .link { display: none; }
+.md-typeset h2 .changelog-share.copied .check { display: inline; }
+.md-typeset h2 .changelog-share.copied { color: var(--md-primary-fg-color--light, var(--md-primary-fg-color)); }
+"""
+
+BUTTON_JS = """
+document.addEventListener("click", function (event) {
+  var button = event.target.closest(".changelog-share");
+  if (!button) return;
+  var url = button.dataset.share, label = button.querySelector("span");
+  function done() {
+    button.classList.add("copied");
+    label.textContent = "Copied";
+    clearTimeout(button.timer);
+    button.timer = setTimeout(function () { button.classList.remove("copied"); label.textContent = "Copy link"; }, 1600);
+  }
+  function fallback() {
+    var field = document.createElement("textarea");
+    field.value = url;
+    field.style.position = "fixed";
+    field.style.opacity = "0";
+    document.body.appendChild(field);
+    field.select();
+    try { if (document.execCommand("copy")) done(); } finally { field.remove(); }
+  }
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(done, fallback);
+  else fallback();
+});
+"""
+
+
+def _button(share_url: str) -> str:
+    e = html.escape
+    return (f'<button class="changelog-share" type="button" data-share="{e(share_url)}" '
+            f'title="Copy a link to this release that shows a preview card in Discord and other sites">'
+            f'{LINK_ICON}{CHECK_ICON}<span>Copy link</span></button>')
+
+
 def on_page_content(html_content, page, config, files):
     if page.file.src_uri == CHANGELOG:
         _state["releases"] = _releases(page.markdown, page.toc)
         _state["url"] = page.url  # "changelog/"
     return html_content
+
+
+def on_post_page(output, page, config):
+    """Adds a "Copy link" button to each release heading. This runs after the search index and the table of
+    contents are made, so the buttons stay out of both."""
+    if page.file.src_uri != CHANGELOG or not config.site_url or not _state.get("releases"):
+        return output
+    for release in _state["releases"]:
+        share_url = f"{config.site_url}{_state['url']}{release['version']}/"
+        output = re.sub(rf'(<h2 id="{re.escape(release["anchor"])}".*?)(</h2>)',
+                        lambda m: m.group(1) + _button(share_url) + m.group(2), output, count=1, flags=re.S)
+    return output.replace("</body>", f"<style>{BUTTON_CSS}</style>\n<script>{BUTTON_JS}</script>\n</body>", 1)
 
 
 def on_post_build(config):
